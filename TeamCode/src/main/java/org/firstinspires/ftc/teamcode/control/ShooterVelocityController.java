@@ -8,8 +8,8 @@ package org.firstinspires.ftc.teamcode.control;
  */
 public final class ShooterVelocityController {
     public static final double DEFAULT_KP = 0.003;
-    public static final double DEFAULT_KS = 0.04;
-    public static final double DEFAULT_KV = 0.00038;
+    public static final double DEFAULT_KS = 0.05;
+    public static final double DEFAULT_KV = 0.000357;
 
     private ShooterVelocityController() { }
 

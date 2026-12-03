@@ -10,6 +10,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
+import org.firstinspires.ftc.teamcode.Subsystem.Rollers;
 
 /** Commands power directly and reports encoder velocity and current to Dashboard. */
 @TeleOp(name = "Intake Motor Power Test", group = "Tests")
@@ -31,6 +32,7 @@ public class IntakeMotorPowerTest extends LinearOpMode {
         if (leftIntake == rightIntake) {
             throw new IllegalArgumentException("Left and right intake names must select different motors.");
         }
+        Rollers.INSTANCE.init(leftIntake, rightIntake);
         configureMotor(leftIntake, LEFT_MOTOR_REVERSED);
         configureMotor(rightIntake, RIGHT_MOTOR_REVERSED);
 
@@ -56,10 +58,10 @@ public class IntakeMotorPowerTest extends LinearOpMode {
                 double requestedPower = MOTOR_POWER;
                 double power = Double.isFinite(requestedPower)
                         ? Range.clip(requestedPower, -1.0, 1.0) : 0.0;
-                leftIntake.setPower(power);
-                rightIntake.setPower(power);
+                Rollers.INSTANCE.setPower(power, 1.0, 0.0);
 
-                telemetry.addData("Motor power", power);
+                telemetry.addData("Motor power", Rollers.INSTANCE.getIntakePower());
+                telemetry.addData("Intake current limit tripped", Rollers.INSTANCE.getIntakeCurrentLimitTripped());
                 telemetry.addData("Left velocity (ticks/s)", leftIntake.getVelocity());
                 telemetry.addData("Left current (A)", leftIntake.getCurrent(CurrentUnit.AMPS));
                 telemetry.addData("Right velocity (ticks/s)", rightIntake.getVelocity());
@@ -68,8 +70,7 @@ public class IntakeMotorPowerTest extends LinearOpMode {
                 idle();
             }
         } finally {
-            leftIntake.setPower(0.0);
-            rightIntake.setPower(0.0);
+            Rollers.INSTANCE.stop();
         }
     }
 

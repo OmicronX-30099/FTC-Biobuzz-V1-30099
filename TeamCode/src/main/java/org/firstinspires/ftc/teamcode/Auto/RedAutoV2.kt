@@ -29,7 +29,7 @@ import org.firstinspires.ftc.teamcode.Subsystem.Turret.ShotCalibration
 import org.firstinspires.ftc.teamcode.Subsystem.Turret.Turret
 import org.firstinspires.ftc.teamcode.Util.CurrAlliance
 import org.firstinspires.ftc.teamcode.Util.ServoPositions
-import org.firstinspires.ftc.teamcode.control.DistanceShotModel
+import org.firstinspires.ftc.teamcode.control.DistanceShotInterpolator
 import org.firstinspires.ftc.teamcode.pedro.Constants
 import kotlin.math.hypot
 
@@ -49,6 +49,7 @@ class RedAutoV2 : OpMode() {
     private var turretParkStarted = false
 
     override fun init() {
+        OpModeStorage.autonomousEndTurretPosition = null
         Scheduler.reset()
         shooting = false
         intaking = false
@@ -164,7 +165,13 @@ class RedAutoV2 : OpMode() {
         intaking = false
         mechanismsEnabled = false
         try {
-            if (shooterInitialized) Shooter.stop()
+            if (shooterInitialized) {
+                Shooter.stop()
+                if (autoStartNanos != 0L) {
+                    hubs.forEach { it.clearBulkCache() }
+                    OpModeStorage.autonomousEndTurretPosition = Encoders.capturePosition()
+                }
+            }
         } finally {
             try {
                 if (rollersInitialized) Rollers.stop()
@@ -192,9 +199,9 @@ class RedAutoV2 : OpMode() {
     private fun setShotTarget(point: Pose) {
         CurrAlliance.SelectGoalForY(point.y())
         val goal = CurrAlliance.CurrGoal
-        val shot = DistanceShotModel.sample(
+        val shot = DistanceShotInterpolator.sample(
             hypot(goal.x() - point.x(), goal.y() - point.y()),
-            ShotCalibration.DISTANCE_INCHES,
+            ShotCalibration.DISTANCE_INCHES, ShotCalibration.VELOCITY_TPS,
             ShotCalibration.HOOD_POSITIONS
         )
         shotTargetValid = shot != null

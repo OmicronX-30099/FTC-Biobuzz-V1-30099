@@ -122,11 +122,12 @@ class TurretAutoTune : OpMode() {
         follower.manual(-gamepad1.left_stick_y.toDouble(), -gamepad1.left_stick_x.toDouble(),
             -gamepad1.right_stick_x.toDouble())
         follower.update()
-        val shooting = gamepad1.left_bumper
-        Shooter.setGate(shooting)
-        Rollers.update(gamepad1.right_trigger, gamepad1.left_trigger, Shooter.gateOpen)
+        val pose = follower.pose()
+        Shooter.updateGateDistance(pose)
+        Flywheel.update(pose)
+        Shooter.updateGateFromGamepad(gamepad1)
+        Rollers.update(gamepad1, Shooter.gateOpen)
         Flowers.updateToggle(gamepad1.right_bumper)
-        Flywheel.update(follower.pose())
         Encoders.update()
         if (nowNanos - lastBatteryNanos >= 250_000_000L) {
             voltage = battery?.voltage ?: 12.0

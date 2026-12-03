@@ -7,38 +7,39 @@ import static org.junit.Assert.*;
 
 public class DistanceShotInterpolatorTest {
     @Test
-    public void preservesEveryMeasuredShotIncludingTheCloseLob() {
-        for (int i = 0; i < ShotCalibration.DISTANCE_INCHES.length; i++) {
-            DistanceShotInterpolator.Shot shot = sample(ShotCalibration.DISTANCE_INCHES[i]);
+    public void preservesEveryMeasuredFlywheelVelocity() {
+        double[] distances = {40, 45, 50, 55, 60, 70, 75, 80, 85};
+        double[] velocities = {1380, 1380, 1380, 1380, 1400, 1440, 1480, 1500, 1520};
+        for (int i = 0; i < distances.length; i++) {
+            DistanceShotInterpolator.Shot shot = sample(distances[i]);
             assertNotNull(shot);
-            assertEquals(ShotCalibration.VELOCITY_TPS[i], shot.velocityTPS, 1e-9);
-            assertEquals(ShotCalibration.HOOD_POSITIONS[i], shot.hoodPosition, 1e-12);
+            assertEquals(velocities[i], shot.velocityTPS, 1e-9);
             assertFalse(shot.clamped);
         }
     }
 
     @Test
-    public void interpolatesLobTransitionAndRetainsFlatHoodSegments() {
-        DistanceShotInterpolator.Shot shot = sample((36.12014673281381 + 51.440559872536376) / 2);
-        assertEquals(1460, shot.velocityTPS, 1e-9);
-        assertEquals(0.3925, shot.hoodPosition, 1e-12);
-        shot = sample((51.440559872536376 + 56.88717693821693) / 2);
-        assertEquals(1510, shot.velocityTPS, 1e-9);
-        assertEquals(0.275, shot.hoodPosition, 1e-12);
-        shot = sample((56.88717693821693 + 70.41114968525936) / 2);
-        assertEquals(1570, shot.velocityTPS, 1e-9);
+    public void interpolatesVelocitiesAndPreservesExistingHoodCurve() {
+        DistanceShotInterpolator.Shot shot = sample(48);
+        assertEquals(1380, shot.velocityTPS, 1e-9);
         assertEquals(0.25, shot.hoodPosition, 1e-12);
+        shot = sample(57.5);
+        assertEquals(1390, shot.velocityTPS, 1e-9);
+        assertEquals(0.2025, shot.hoodPosition, 1e-12);
+        shot = sample(72.5);
+        assertEquals(1460, shot.velocityTPS, 1e-9);
+        assertEquals(0.20, shot.hoodPosition, 1e-12);
     }
 
     @Test
-    public void holdsMeasuredEndpointsInsteadOfExtrapolating() {
-        DistanceShotInterpolator.Shot close = sample(0);
-        assertEquals(1440, close.velocityTPS, 0);
-        assertEquals(0.485, close.hoodPosition, 0);
+    public void holdsBothCalibrationEndpoints() {
+        DistanceShotInterpolator.Shot close = sample(Math.nextDown(40.0));
+        assertEquals(1380, close.velocityTPS, 0);
+        assertEquals(0.29, close.hoodPosition, 0);
         assertTrue(close.clamped);
         DistanceShotInterpolator.Shot far = sample(200);
-        assertEquals(1600, far.velocityTPS, 0);
-        assertEquals(0.25, far.hoodPosition, 0);
+        assertEquals(1520, far.velocityTPS, 0);
+        assertEquals(0.20, far.hoodPosition, 0);
         assertTrue(far.clamped);
     }
 
@@ -47,13 +48,13 @@ public class DistanceShotInterpolatorTest {
         assertNull(sample(Double.NaN));
         assertNull(sample(Double.POSITIVE_INFINITY));
         assertNull(sample(-1));
-        assertNull(DistanceShotInterpolator.sample(10, null, new double[]{1, 2}, new double[]{0.2, 0.3}));
-        assertNull(DistanceShotInterpolator.sample(10, new double[]{1, 2}, new double[]{1}, new double[]{0.2, 0.3}));
-        assertNull(DistanceShotInterpolator.sample(10, new double[]{2, 1}, new double[]{1, 2}, new double[]{0.2, 0.3}));
-        assertNull(DistanceShotInterpolator.sample(10, new double[]{1, 1}, new double[]{1, 2}, new double[]{0.2, 0.3}));
-        assertNull(DistanceShotInterpolator.sample(10, new double[]{1, 2}, new double[]{1, -2}, new double[]{0.2, 0.3}));
-        assertNull(DistanceShotInterpolator.sample(10, new double[]{1, 2}, new double[]{1, 2}, new double[]{0.2, 1.1}));
-        assertNull(DistanceShotInterpolator.sample(10, new double[]{1, 2}, new double[]{1, Double.NaN}, new double[]{0.2, 0.3}));
+        assertNull(DistanceShotInterpolator.sample(50, null, new double[]{1, 2}, new double[]{0.2, 0.3}));
+        assertNull(DistanceShotInterpolator.sample(50, new double[]{40, 60}, new double[]{1}, new double[]{0.2, 0.3}));
+        assertNull(DistanceShotInterpolator.sample(50, new double[]{60, 40}, new double[]{1, 2}, new double[]{0.2, 0.3}));
+        assertNull(DistanceShotInterpolator.sample(50, new double[]{40, 40}, new double[]{1, 2}, new double[]{0.2, 0.3}));
+        assertNull(DistanceShotInterpolator.sample(50, new double[]{40, 60}, new double[]{1, -2}, new double[]{0.2, 0.3}));
+        assertNull(DistanceShotInterpolator.sample(50, new double[]{40, 60}, new double[]{1, 2}, new double[]{0.2, 1.1}));
+        assertNull(DistanceShotInterpolator.sample(50, new double[]{40, 60}, new double[]{1, Double.NaN}, new double[]{0.2, 0.3}));
     }
 
     private static DistanceShotInterpolator.Shot sample(double distance) {
@@ -64,23 +65,25 @@ public class DistanceShotInterpolatorTest {
     @Test
     public void reusableOutputHandlesRangeChangesAndInvalidCalibrationWithoutStaleCommands() {
         DistanceShotInterpolator.Shot output = new DistanceShotInterpolator.Shot();
-        double[] distances = {10, 20};
+        double[] distances = {50, 60};
         double[] speeds = {1000, 1200};
         double[] hoods = {0.3, 0.4};
-        assertTrue(DistanceShotInterpolator.sampleInto(30, distances, speeds, hoods, output));
+        assertTrue(DistanceShotInterpolator.sampleInto(70, distances, speeds, hoods, output));
         assertEquals(1200, output.velocityTPS, 0);
         assertTrue(output.clamped);
-        assertTrue(DistanceShotInterpolator.sampleInto(15, distances, speeds, hoods, output));
+        assertTrue(DistanceShotInterpolator.sampleInto(55, distances, speeds, hoods, output));
         assertEquals(1100, output.velocityTPS, 0);
         assertEquals(0.35, output.hoodPosition, 1e-12);
         assertFalse(output.clamped);
         speeds[1] = Double.NaN;
-        assertFalse(DistanceShotInterpolator.sampleInto(15, distances, speeds, hoods, output));
+        assertFalse(DistanceShotInterpolator.sampleInto(55, distances, speeds, hoods, output));
         assertTrue(Double.isNaN(output.velocityTPS));
         assertTrue(Double.isNaN(output.hoodPosition));
         speeds[1] = 1200;
-        assertTrue(DistanceShotInterpolator.sampleInto(0, distances, speeds, hoods, output));
+        assertTrue(DistanceShotInterpolator.sampleInto(40, distances, speeds, hoods, output));
         assertEquals(1000, output.velocityTPS, 0);
         assertTrue(output.clamped);
+        assertFalse(DistanceShotInterpolator.sampleInto(-1, distances, speeds, hoods, output));
+        assertTrue(Double.isNaN(output.velocityTPS));
     }
 }

@@ -23,9 +23,12 @@ import org.firstinspires.ftc.teamcode.control.ShootingOffsets
 class TeleOpRedMode: LinearOpMode() {
     private lateinit var follower: Follower
     private val shootingOffsets = ShootingOffsets()
+    private val poseCalibration = PoseCalibration(
+        gardenPose = Pose(10.3, 7.3, Math.PI),
+        nearFlowerPose = Pose(56.8, 134.8, Math.toRadians(270.0))
+    )
     private var lastLoopStartNanos = 0L
     private var lastTelemetryNanos = 0L
-    private var circleWasPressed = false
     private var crossWasPressed = false
     private var squareWasPressed = false
     private var offsetsResetWasPressed = false
@@ -73,6 +76,9 @@ class TeleOpRedMode: LinearOpMode() {
         hubs = hardwareMap.getAll(LynxModule::class.java)
         originalCacheModes = hubs.map { it.bulkCachingMode }
         hubs.forEach { it.bulkCachingMode = LynxModule.BulkCachingMode.MANUAL }
+        hubs.forEach { it.clearBulkCache() }
+        Turret.init(hardwareMap, OpModeStorage.autonomousEndTurretPosition)
+        telemetry.addData("Turret angle at INIT (deg)", "%.2f", Encoders.trueDegrees)
     }
 
     private fun startRobot() {
@@ -83,13 +89,14 @@ class TeleOpRedMode: LinearOpMode() {
             OpModeStorage.autonomousEndPose = null
         }
         // These initializers command hardware positions, so they run only after START.
-        Shooter.init(hardwareMap)
+        Shooter.init(hardwareMap, initializeTurret = false)
         shooterInitialized = true
         Rollers.init(hardwareMap)
         rollersInitialized = true
         Flowers.init(hardwareMap)
         Shooter.start()
-        circleWasPressed = gamepad1.circle
+        OpModeStorage.autonomousEndTurretPosition = null
+        poseCalibration.seedButtons(gamepad1)
         crossWasPressed = gamepad1.cross
         squareWasPressed = gamepad1.square
         offsetsResetWasPressed = gamepad1.triangle || gamepad2.triangle
@@ -123,9 +130,10 @@ class TeleOpRedMode: LinearOpMode() {
             gamepad2.rumble(200)
         }
 
-        val circlePressed = gamepad1.circle
-        if (circlePressed && !circleWasPressed) resetPoseToStart()
-        circleWasPressed = circlePressed
+        if (poseCalibration.update(gamepad1, follower)) {
+            shootingOffsets.reset(dpadLeftPressed(), dpadRightPressed(),
+                dpadUpPressed(), dpadDownPressed())
+        }
 
         val crossPressed = gamepad1.cross
         if (crossPressed && !crossWasPressed) {
@@ -163,15 +171,14 @@ class TeleOpRedMode: LinearOpMode() {
             dpadUpPressed(), dpadDownPressed())
         CurrAlliance.SelectGoalForY(pose.y())
 
-        val shooting = gamepad1.left_bumper
         val intakeStart = System.nanoTime()
         Flowers.updateToggle(gamepad1.right_bumper)
 
         val shooterStart = System.nanoTime()
         Shooter.updateWithMotion(pose, fieldVelocity.vx, fieldVelocity.vy, fieldVelocity.omega,
             shootingOffsets.velocityTPS, shootingOffsets.aimOffsetDegrees)
-        Shooter.setGate(shooting)
-        Rollers.update(gamepad1.right_trigger, gamepad1.left_trigger, Shooter.gateOpen)
+        Shooter.updateGateFromGamepad(gamepad1)
+        Rollers.update(gamepad1, Shooter.gateOpen)
         val controlEnd = System.nanoTime()
         lastControlMs = (controlEnd - loopStartNanos) / 1_000_000.0
 
@@ -182,14 +189,20 @@ class TeleOpRedMode: LinearOpMode() {
             val loopTimeMs = (loopStartNanos - previousLoopStartNanos) / 1_000_000.0
             telemetry.addData("Robot position (in)", "x: %.2f, y: %.2f", pose.x(), pose.y())
             telemetry.addData("Robot heading (deg)", "%.1f", Math.toDegrees(pose.heading()))
-            telemetry.addData("Target goal", if (CurrAlliance.useGoal1) 1 else 2)
+            telemetry.addData("Target goal", "%d (%.1f, %.1f)",
+                if (CurrAlliance.useGoal1) 1 else 2, Flywheel.goalTargetX, Flywheel.goalTargetY)
             telemetry.addData("Shooting mode (gamepad 1 Cross/A)", Shooter.mode)
             telemetry.addData("SOTM (gamepad 1 Square/X)", if (Shooter.sotmEnabled) "ON" else "OFF")
             telemetry.addData("Target flywheel velocity (ticks/s)", "%.1f", Flywheel.flyWheelVelo)
             telemetry.addData("Current flywheel velocity (ticks/s)", "%.1f", Shooter.shooterVelocity)
             telemetry.addData("Flywheel raw velocity (ticks/s)", "%.1f", Shooter.rawShooterVelocity)
             telemetry.addData("Hood position", "%.3f", Flywheel.hoodPosition)
-            telemetry.addData("Distance to goal (in)", "%.2f", Flywheel.distanceToGoalInches)
+            telemetry.addData("Gate distance (in)", "%.2f / %s", Shooter.gateDistanceInches,
+                if (Shooter.canOpenGate) "eligible" else "blocked")
+            telemetry.addData("Flywheel distance (in)", "%.2f", Flywheel.distanceToGoalInches)
+            if (Rollers.intakeCurrentLimitTripped) {
+                telemetry.addLine("Intake current limit tripped. Stop forward intake to reset.")
+            }
             if (Shooter.mode == Shooter.Mode.NORMAL && Flywheel.AUTO_DISTANCE_SHOT) {
                 telemetry.addData("Calibrated / commanded TPS", "%.1f / %.1f",
                     Flywheel.calibratedVelocityTPS, Flywheel.flyWheelVelo)

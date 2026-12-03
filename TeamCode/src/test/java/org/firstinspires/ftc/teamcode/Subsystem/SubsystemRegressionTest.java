@@ -6,12 +6,14 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.teamcode.Subsystem.Turret.Flywheel;
 import org.firstinspires.ftc.teamcode.Subsystem.Turret.Turret;
 import org.firstinspires.ftc.teamcode.Subsystem.Turret.Encoders;
+import org.firstinspires.ftc.teamcode.Subsystem.Turret.TurretConfig;
 import org.firstinspires.ftc.teamcode.Util.CurrAlliance;
 import org.firstinspires.ftc.teamcode.Util.ServoPositions;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
@@ -145,7 +147,7 @@ public class SubsystemRegressionTest {
             Rollers.INSTANCE.update(inputs[i][0], inputs[i][1], true);
             for (Device motor : new Device[]{left, right}) {
                 assertEquals(DcMotor.RunMode.RUN_WITHOUT_ENCODER, motor.values.get("Mode"));
-                assertEquals(0.5, motor.number("Power"), 0);
+                assertEquals(Rollers.SHOOTING_POWER, motor.number("Power"), 0);
             }
         }
         Rollers.INSTANCE.update(0, 0, false);
@@ -187,16 +189,17 @@ public class SubsystemRegressionTest {
         Shooter.INSTANCE.init(hardware);
         Pose savedGoal = CurrAlliance.INSTANCE.getCurrGoal();
         try {
-            CurrAlliance.INSTANCE.setCurrGoal(new Pose(0.0, 0.0));
+            CurrAlliance.INSTANCE.setCurrGoal(new Pose(70.0, 0.0));
             Device motor = hardware.devices.get("shooter");
+            int initialVelocityReads = motor.calls("getVelocity");
             motor.values.put("Velocity", 985.48178);
             Shooter.INSTANCE.update(new Pose(0.0, 0.0));
-            assertEquals(1, motor.calls("getVelocity"));
+            assertEquals(initialVelocityReads + 1, motor.calls("getVelocity"));
             assertEquals(0, motor.calls("getPower"));
             assertEquals(motor.number("Power"), Shooter.INSTANCE.getShooterPow(), 0.0);
             motor.values.put("Velocity", 0.0);
             Shooter.INSTANCE.update(new Pose(0.0, 0.0));
-            assertEquals(2, motor.calls("getVelocity"));
+            assertEquals(initialVelocityReads + 2, motor.calls("getVelocity"));
             assertEquals(1.0, motor.number("Power"), 0.0);
             assertEquals(0.0, Shooter.INSTANCE.getShooterVelocity(), 0.0);
         } finally {
@@ -229,23 +232,126 @@ public class SubsystemRegressionTest {
         Pose savedGoal = CurrAlliance.INSTANCE.getCurrGoal();
         try {
             Flywheel.AUTO_DISTANCE_SHOT = true;
-            CurrAlliance.INSTANCE.setCurrGoal(new Pose(0, 0));
+            CurrAlliance.INSTANCE.setCurrGoal(new Pose(10, 10));
             TestHardware hardware = new TestHardware();
             Shooter.INSTANCE.init(hardware);
-            Pose pose = new Pose(36.12014673281381, 0);
+            Pose pose = new Pose(80, 10);
             Shooter.INSTANCE.update(pose, 40);
             assertEquals(1480, Flywheel.INSTANCE.getFlyWheelVelo(), 1e-9);
             Shooter.INSTANCE.update(pose, -20);
             assertEquals(1420, Flywheel.INSTANCE.getFlyWheelVelo(), 1e-9);
             Shooter.INSTANCE.update(pose, -2000);
             assertEquals(0, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
-            Shooter.INSTANCE.update(new Pose(Double.NaN, 0), 2000);
+            Shooter.INSTANCE.update(new Pose(Double.NaN, 10), 2000);
             assertEquals(0, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
             Shooter.INSTANCE.update(pose, 0);
             assertEquals(1440, Flywheel.INSTANCE.getFlyWheelVelo(), 1e-9);
+            Shooter.INSTANCE.update(pose, 200);
+            assertEquals(1540, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
         } finally {
             Shooter.INSTANCE.stop();
             Flywheel.AUTO_DISTANCE_SHOT = savedAuto;
+            CurrAlliance.INSTANCE.setCurrGoal(savedGoal);
+        }
+    }
+
+    @Test
+    public void minimumGateRangeUsesMeasuredPoseAndRumblesOncePerBlockedPress() {
+        TestHardware hardware = new TestHardware();
+        Pose savedGoal = CurrAlliance.INSTANCE.getCurrGoal();
+        double savedVelocity = Shooter.INSTANCE.getAutoFlywheel();
+        double savedHood = Shooter.INSTANCE.getAutoHood();
+        RecordingGamepad gamepad = new RecordingGamepad();
+        Shooter.INSTANCE.init(hardware);
+        Rollers.INSTANCE.init(hardware);
+        try {
+            CurrAlliance.INSTANCE.setCurrGoal(new Pose(10, 10));
+            Shooter.INSTANCE.setAutoFlywheel(1700);
+            Shooter.INSTANCE.setAutoHood(ServoPositions.HOOD_DEFAULT);
+            for (Shooter.Mode mode : new Shooter.Mode[]{Shooter.Mode.NORMAL, Shooter.Mode.AUTO}) {
+                Shooter.INSTANCE.toggleMode(mode);
+                int previousRumbles = gamepad.rumbleCount;
+                Shooter.INSTANCE.update(new Pose(43, 10), 200);
+                assertEquals(1540, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
+                assertTrue(Shooter.INSTANCE.getShooterPow() > 0.0);
+                gamepad.left_bumper = true;
+                Shooter.INSTANCE.updateGateFromGamepad(gamepad);
+                assertTrue(Shooter.INSTANCE.getGateOpen());
+                assertEquals(previousRumbles, gamepad.rumbleCount);
+                Rollers.INSTANCE.update(0, 0, Shooter.INSTANCE.getGateOpen());
+                assertEquals(Rollers.SHOOTING_POWER, Rollers.INSTANCE.getIntakePower(), 0);
+
+                // Moving away can put the predicted shot pose beyond 33 inches.
+                Shooter.INSTANCE.updateWithMotion(new Pose(42, 10), 30, 0, 0, 200, 0);
+                assertTrue(Flywheel.INSTANCE.getDistanceToGoalInches() > 33);
+                assertFalse(Shooter.INSTANCE.getGateOpen());
+                Shooter.INSTANCE.updateGateFromGamepad(gamepad);
+                assertEquals(previousRumbles, gamepad.rumbleCount);
+                gamepad.left_bumper = false;
+                Shooter.INSTANCE.updateGateFromGamepad(gamepad);
+                gamepad.left_bumper = true;
+                Shooter.INSTANCE.updateGateFromGamepad(gamepad);
+                Shooter.INSTANCE.updateGateFromGamepad(gamepad);
+                assertEquals(previousRumbles + 1, gamepad.rumbleCount);
+                assertEquals(100, gamepad.rumbleDuration);
+                assertFalse(Shooter.INSTANCE.getGateOpen());
+                assertEquals(ServoPositions.GATE_CLOSED, hardware.devices.get("gate").number("Position"), 0);
+                assertEquals(1540, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
+                assertTrue(hardware.devices.get("shooter").number("Power") > 0.0);
+                Rollers.INSTANCE.update(0, 0, Shooter.INSTANCE.getGateOpen());
+                assertEquals(0, Rollers.INSTANCE.getIntakePower(), 0);
+
+                // A new in-range measured pose re-enables feeding even if prediction is closer.
+                Shooter.INSTANCE.updateWithMotion(new Pose(65, 10), -70, 0, 0, 200, 0);
+                assertTrue(Flywheel.INSTANCE.getDistanceToGoalInches() < 33);
+                assertEquals(55, Shooter.INSTANCE.getGateDistanceInches(), 0);
+                Shooter.INSTANCE.updateGateFromGamepad(gamepad);
+                assertTrue(Shooter.INSTANCE.getGateOpen());
+                assertTrue(hardware.devices.get("shooter").number("Power") > 0.0);
+                assertEquals(previousRumbles + 1, gamepad.rumbleCount);
+                gamepad.left_bumper = false;
+                Shooter.INSTANCE.updateGateFromGamepad(gamepad);
+            }
+        } finally {
+            Rollers.INSTANCE.stop();
+            Shooter.INSTANCE.stop();
+            Shooter.INSTANCE.toggleMode(Shooter.Mode.NORMAL);
+            Shooter.INSTANCE.setAutoFlywheel(savedVelocity);
+            Shooter.INSTANCE.setAutoHood(savedHood);
+            CurrAlliance.INSTANCE.setCurrGoal(savedGoal);
+        }
+    }
+
+    @Test
+    public void backupCanShootInsideTheCutoffAndWithoutLocalization() {
+        TestHardware hardware = new TestHardware();
+        Pose savedGoal = CurrAlliance.INSTANCE.getCurrGoal();
+        RecordingGamepad gamepad = new RecordingGamepad();
+        Shooter shooter = Shooter.INSTANCE;
+        shooter.init(hardware);
+        try {
+            CurrAlliance.INSTANCE.setCurrGoal(new Pose(10, 10));
+            shooter.toggleMode(Shooter.Mode.BACKUP);
+            shooter.update(new Pose(20, 10));
+            gamepad.left_bumper = true;
+            shooter.updateGateFromGamepad(gamepad);
+            assertTrue(shooter.getGateOpen());
+            assertEquals(0, gamepad.rumbleCount);
+            assertTrue(hardware.devices.get("shooter").number("Power") > 0.0);
+
+            shooter.update(new Pose(Double.NaN, 10));
+            shooter.updateGateFromGamepad(gamepad);
+            assertTrue(shooter.getGateOpen());
+            assertEquals(Flywheel.BACKUP_TARGET_VELOCITY_TPS, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
+            assertTrue(hardware.devices.get("shooter").number("Power") > 0.0);
+
+            shooter.toggleMode(Shooter.Mode.NORMAL);
+            shooter.update(new Pose(20, 10));
+            shooter.updateGateFromGamepad(gamepad);
+            assertFalse(shooter.getGateOpen());
+        } finally {
+            shooter.stop();
+            shooter.toggleMode(Shooter.Mode.NORMAL);
             CurrAlliance.INSTANCE.setCurrGoal(savedGoal);
         }
     }
@@ -404,6 +510,48 @@ public class SubsystemRegressionTest {
     }
 
     @Test
+    public void teleOpRestoresAutoTurretRevolutionAndTracksMovementBeforeStart() {
+        TestHardware hardware = new TestHardware();
+        Device encoder = hardware.devices.get("frDrive");
+        Turret turret = Turret.INSTANCE;
+        Shooter shooter = Shooter.INSTANCE;
+        Encoders encoders = Encoders.INSTANCE;
+        hardware.absoluteVoltage =
+                TurretConfig.ABSOLUTE_ZERO_DEG * TurretConfig.ABSOLUTE_FULL_SCALE_VOLTS / 360.0;
+        encoder.values.put("CurrentPosition", 500);
+        shooter.init(hardware);
+        shooter.start();
+        try {
+            // The turret moves two motor revolutions after the last Auto update.
+            encoder.values.put("CurrentPosition", 1269);
+            shooter.stop();
+            Encoders.Position endOfAuto = encoders.capturePosition();
+            assertNotNull(endOfAuto);
+            assertEquals(1269, endOfAuto.getTicks());
+            assertEquals(160, endOfAuto.getDegrees(), 1e-9);
+
+            double degreesPerTick = 360.0
+                    / (TurretConfig.TICKS_PER_MOTOR_REV * TurretConfig.MOTOR_REVS_PER_TURRET_REV);
+            encoder.values.put("CurrentPosition", 1169);
+            turret.init(hardware, endOfAuto);
+            assertEquals(160 - 100 * degreesPerTick, encoders.getTrueDegrees(), 1e-9);
+            assertEquals(0, hardware.devices.get("turret").number("Power"), 0);
+
+            encoder.values.put("CurrentPosition", 1369);
+            shooter.init(hardware, false);
+            shooter.start();
+            assertEquals(160 + 100 * degreesPerTick, encoders.getTrueDegrees(), 1e-9);
+            assertEquals(encoders.getTrueDegrees(), turret.getTargetDegrees(), 1e-9);
+            assertEquals(0, encoder.calls("setMode"));
+
+            turret.init(hardware);
+            assertEquals(0, encoders.getTrueDegrees(), 1e-9);
+        } finally {
+            shooter.stop();
+        }
+    }
+
+    @Test
     public void flywheelSkipsIdenticalCommandsWithoutDroppingSmallPowerCorrections() {
         boolean savedAuto = Flywheel.AUTO_DISTANCE_SHOT;
         double savedTarget = Flywheel.TARGET_VELOCITY_TPS;
@@ -426,7 +574,8 @@ public class SubsystemRegressionTest {
             Flywheel.HOOD_POSITION = ServoPositions.HOOD_DEFAULT + 0.0005;
             Flywheel.INSTANCE.update(new Pose(0, 0), 1499.999);
             assertEquals(motorWrites + 1, motor.calls("setPower"));
-            assertEquals(0.610003, motor.number("Power"), 1e-12);
+            double feedforward = Flywheel.KS + Flywheel.KV * 1500;
+            assertEquals(feedforward + Flywheel.KP * 0.001, motor.number("Power"), 1e-12);
             assertEquals(hoodWrites, hood.calls("setPosition"));
             Flywheel.HOOD_POSITION = ServoPositions.HOOD_DEFAULT + 0.0012;
             Flywheel.INSTANCE.update(new Pose(0, 0), 1499.999);
@@ -438,7 +587,7 @@ public class SubsystemRegressionTest {
             TestHardware nextRun = new TestHardware();
             Flywheel.INSTANCE.init(nextRun);
             Flywheel.INSTANCE.update(new Pose(0, 0), 1500);
-            assertEquals(0.61, nextRun.devices.get("shooter").number("Power"), 1e-12);
+            assertEquals(feedforward, nextRun.devices.get("shooter").number("Power"), 1e-12);
         } finally {
             Flywheel.INSTANCE.stop();
             Flywheel.AUTO_DISTANCE_SHOT = savedAuto;
@@ -450,17 +599,19 @@ public class SubsystemRegressionTest {
     @Test
     public void flywheelUsesMeasuredVelocityAndCommandsBoundedPower() {
         boolean savedAuto = Flywheel.AUTO_DISTANCE_SHOT;
+        double savedTarget = Flywheel.TARGET_VELOCITY_TPS;
         Flywheel.AUTO_DISTANCE_SHOT = false;
+        Flywheel.TARGET_VELOCITY_TPS = 1500;
         TestHardware hardware = new TestHardware();
         Flywheel.INSTANCE.init(hardware);
         Pose savedGoal = CurrAlliance.INSTANCE.getCurrGoal();
         try {
-            CurrAlliance.INSTANCE.setCurrGoal(new Pose(0.0, 0.0));
+            CurrAlliance.INSTANCE.setCurrGoal(new Pose(70.0, 0.0));
             Device motor = hardware.devices.get("shooter");
             motor.values.put("Velocity", 1500.0);
             Flywheel.INSTANCE.update(new Pose(0.0, 0.0));
             assertEquals(1500.0, Flywheel.INSTANCE.getFlyWheelVelo(), 1e-9);
-            assertEquals(0.00038 * 1500.0 + 0.04, motor.number("Power"), 1e-9);
+            assertEquals(Flywheel.KV * 1500.0 + Flywheel.KS, motor.number("Power"), 1e-9);
             motor.values.put("Velocity", 0.0);
             Flywheel.INSTANCE.update(new Pose(0.0, 0.0));
             assertEquals(1.0, motor.number("Power"), 0.0);
@@ -472,6 +623,7 @@ public class SubsystemRegressionTest {
         } finally {
             CurrAlliance.INSTANCE.setCurrGoal(savedGoal);
             Flywheel.AUTO_DISTANCE_SHOT = savedAuto;
+            Flywheel.TARGET_VELOCITY_TPS = savedTarget;
         }
     }
 
@@ -525,16 +677,17 @@ public class SubsystemRegressionTest {
             Flywheel.TARGET_VELOCITY_TPS = 1800;
             Flywheel.INSTANCE.init(hardware);
             Device motor = hardware.devices.get("shooter");
-            motor.values.put("Velocity", 1800.0);
+            assertEquals(1800, Flywheel.TARGET_VELOCITY_TPS, 0);
+            motor.values.put("Velocity", 1540.0);
             Flywheel.INSTANCE.update(new Pose(0, 0));
-            assertEquals(1800, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
-            assertEquals(0.724, motor.number("Power"), 1e-9);
+            assertEquals(1540, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
+            assertEquals(Flywheel.KV * 1540 + Flywheel.KS, motor.number("Power"), 1e-9);
 
             Flywheel.TARGET_VELOCITY_TPS = 1200;
             motor.values.put("Velocity", 1200.0);
             Flywheel.INSTANCE.update(new Pose(0, 0));
             assertEquals(1200, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
-            assertEquals(0.496, motor.number("Power"), 1e-9);
+            assertEquals(Flywheel.KV * 1200 + Flywheel.KS, motor.number("Power"), 1e-9);
 
             Flywheel.TARGET_VELOCITY_TPS = 0;
             Flywheel.INSTANCE.update(new Pose(0, 0));
@@ -561,27 +714,27 @@ public class SubsystemRegressionTest {
             Flywheel.INSTANCE.init(hardware);
             CurrAlliance.INSTANCE.setCur(new org.firstinspires.ftc.teamcode.Util.Alliance(0, 0, 87, 0));
             CurrAlliance.INSTANCE.SwitchGoal(1);
-            Pose pose = new Pose(23, 0, 1.0);
+            Pose pose = new Pose(40, 0, 1.0);
             Flywheel.INSTANCE.update(pose, 1440);
             assertEquals(1380, Flywheel.INSTANCE.getFlyWheelVelo(), 1e-9);
-            assertEquals(0.485, hardware.devices.get("hood").number("Position"), 1e-12);
+            assertEquals(0.29, hardware.devices.get("hood").number("Position"), 1e-12);
             Flywheel.INSTANCE.update(new Pose(pose.x(), pose.y(), -2.0), 1440);
             assertEquals(1380, Flywheel.INSTANCE.getFlyWheelVelo(), 1e-9);
 
             CurrAlliance.INSTANCE.ToggleGoal();
             Flywheel.INSTANCE.update(pose, 1440);
             assertEquals(87 - pose.x(), Flywheel.INSTANCE.getDistanceToGoalInches(), 1e-9);
-            assertTrue(Flywheel.INSTANCE.getFlyWheelVelo() > 1540);
-            assertEquals(ServoPositions.HOOD_MIN, Flywheel.INSTANCE.getHoodPosition(), 1e-12);
+            assertEquals(1380, Flywheel.INSTANCE.getFlyWheelVelo(), 1e-9);
+            assertEquals(0.255, Flywheel.INSTANCE.getHoodPosition(), 1e-12);
             Flywheel.INSTANCE.update(new Pose(-200, 0), 1440);
-            assertEquals(1580, Flywheel.INSTANCE.getFlyWheelVelo(), 1e-9);
+            assertEquals(1520, Flywheel.INSTANCE.getFlyWheelVelo(), 1e-9);
             assertTrue(Flywheel.INSTANCE.getShotClamped());
 
             Flywheel.AUTO_DISTANCE_SHOT = false;
             Flywheel.TARGET_VELOCITY_TPS = 1700;
             Flywheel.HOOD_POSITION = 1.0;
             Flywheel.INSTANCE.update(pose, 1700);
-            assertEquals(1700, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
+            assertEquals(1540, Flywheel.INSTANCE.getFlyWheelVelo(), 0);
             assertEquals(ServoPositions.HOOD_MAX, hardware.devices.get("hood").number("Position"), 1e-12);
             Flywheel.AUTO_DISTANCE_SHOT = true;
             Flywheel.INSTANCE.update(new Pose(Double.NaN, 0), 1700);
@@ -605,6 +758,7 @@ public class SubsystemRegressionTest {
         Shooter.INSTANCE.init(hardware);
         assertEquals(0.87, hardware.devices.get("gate").number("Position"), 0.0);
         assertEquals(ServoPositions.HOOD_DEFAULT, hardware.devices.get("hood").number("Position"), 0.0);
+        Shooter.INSTANCE.update(new Pose(0, 0));
         Shooter.INSTANCE.setGate(true);
         assertTrue(Shooter.INSTANCE.getGateOpen());
         assertEquals(0.75, hardware.devices.get("gate").number("Position"), 0.0);
@@ -615,6 +769,7 @@ public class SubsystemRegressionTest {
 
         TestHardware nextRun = new TestHardware();
         Shooter.INSTANCE.init(nextRun);
+        Shooter.INSTANCE.update(new Pose(0, 0));
         Shooter.INSTANCE.setGate(true);
         assertEquals(0.75, nextRun.devices.get("gate").number("Position"), 0.0);
         assertEquals(0.87, hardware.devices.get("gate").number("Position"), 0.0);
@@ -627,6 +782,7 @@ public class SubsystemRegressionTest {
         Shooter.INSTANCE.init(hardware);
         try {
             Device gate = hardware.devices.get("gate");
+            Shooter.INSTANCE.update(new Pose(0, 0));
             Shooter.INSTANCE.setGate(true);
             assertTrue(Shooter.INSTANCE.getGateOpen());
             assertEquals(0.75, gate.number("Position"), 0.0);
@@ -695,6 +851,87 @@ public class SubsystemRegressionTest {
         assertEquals(0.5, nextRun.devices.get("left_flower").number("Position"), 0.0);
     }
 
+    @Test
+    public void combinedCurrentTripsForwardPowerAndLeavesReverseAvailable() {
+        TestHardware hardware = new TestHardware();
+        Rollers rollers = Rollers.INSTANCE;
+        RecordingGamepad gamepad = new RecordingGamepad();
+        rollers.init(hardware);
+        Device left = hardware.devices.get("left_intake");
+        Device right = hardware.devices.get("right_intake");
+        try {
+            assertEquals(10, left.number("CurrentAlert"), 0);
+            assertEquals(10, right.number("CurrentAlert"), 0);
+            left.values.put("Current", 6.0);
+            right.values.put("Current", 4.0);
+            gamepad.right_trigger = 1;
+            rollers.update(gamepad, false);
+            assertEquals(0, gamepad.rumbleCount);
+            assertEquals(Rollers.INTAKE_POWER, left.number("Power"), 0);
+            assertEquals(Rollers.INTAKE_POWER, right.number("Power"), 0);
+
+            right.values.put("Current", 4.1);
+            rollers.update(gamepad, false);
+            assertEquals(1, gamepad.rumbleCount);
+            assertEquals(100, gamepad.rumbleDuration);
+            assertTrue(rollers.getIntakeCurrentLimitTripped());
+            assertEquals(0, left.number("Power"), 0);
+            assertEquals(0, right.number("Power"), 0);
+            right.values.put("Current", 3.0);
+            rollers.update(gamepad, false);
+            assertEquals(1, gamepad.rumbleCount);
+            assertEquals(0, left.number("Power"), 0);
+
+            gamepad.right_trigger = 0;
+            rollers.update(gamepad, false);
+            gamepad.right_trigger = 1;
+            rollers.update(gamepad, false);
+            assertFalse(rollers.getIntakeCurrentLimitTripped());
+            assertEquals(Rollers.INTAKE_POWER, left.number("Power"), 0);
+            right.values.put("OverCurrent", true);
+            rollers.update(gamepad, false);
+            assertEquals(2, gamepad.rumbleCount);
+            assertTrue(rollers.getIntakeCurrentLimitTripped());
+            assertEquals(0, right.number("Power"), 0);
+
+            int currentReads = right.calls("getCurrent");
+            int alertReads = right.calls("isOverCurrent");
+            gamepad.left_trigger = 1;
+            rollers.update(gamepad, false);
+            assertEquals(2, gamepad.rumbleCount);
+            assertEquals(Rollers.REVERSE_VELOCITY_TPS, right.number("Velocity"), 0);
+            rollers.setPower(-0.5);
+            assertEquals(-0.5, left.number("Power"), 0);
+            assertEquals(-0.5, right.number("Power"), 0);
+            assertEquals(currentReads, right.calls("getCurrent"));
+            assertEquals(alertReads, right.calls("isOverCurrent"));
+
+            gamepad.right_trigger = 0;
+            gamepad.left_trigger = 0;
+            rollers.update(gamepad, true);
+            assertEquals(3, gamepad.rumbleCount);
+            assertTrue(rollers.getIntakeCurrentLimitTripped());
+            assertEquals(0, left.number("Power"), 0);
+            assertEquals(0, right.number("Power"), 0);
+            rollers.update(0, 0, false);
+            right.values.put("OverCurrent", false);
+            rollers.update(0, 0, true);
+            assertEquals(Rollers.SHOOTING_POWER, right.number("Power"), 0);
+        } finally {
+            rollers.stop();
+        }
+    }
+
+    private static final class RecordingGamepad extends Gamepad {
+        int rumbleCount;
+        int rumbleDuration;
+
+        @Override public void rumble(int duration) {
+            rumbleCount++;
+            rumbleDuration = duration;
+        }
+    }
+
     // The SDK interfaces let these tests record hardware commands without Android or a robot.
     private static final class Device {
         final Map<String, Object> values = new HashMap<>();
@@ -705,10 +942,17 @@ public class SubsystemRegressionTest {
             if (type == DcMotorEx.class) {
                 values.put("CurrentPosition", 0);
                 values.put("Velocity", 0.0);
+                values.put("Current", 0.0);
+                values.put("OverCurrent", false);
             }
             proxy = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (instance, method, args) -> {
                 String name = method.getName();
                 callCounts.merge(name, 1, Integer::sum);
+                if (name.equals("setCurrentAlert")) {
+                    values.put("CurrentAlert", args[0]);
+                    return null;
+                }
+                if (name.equals("isOverCurrent")) return values.get("OverCurrent");
                 if (name.startsWith("set") && args.length == 1) {
                     values.put(name.substring(3), args[0]);
                     return null;

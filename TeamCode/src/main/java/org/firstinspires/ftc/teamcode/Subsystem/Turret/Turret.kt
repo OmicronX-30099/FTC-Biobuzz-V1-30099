@@ -22,7 +22,8 @@ object Turret {
     var motorPower = 0.0
         private set
 
-    fun init(hardwareMap: HardwareMap) {
+    @JvmOverloads
+    fun init(hardwareMap: HardwareMap, autonomousPosition: Encoders.Position? = null) {
         active = false
         turret = hardwareMap.get(DcMotorEx::class.java, TurretConfig.MOTOR_NAME)
         turret.power = 0.0
@@ -30,7 +31,7 @@ object Turret {
         turret.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
         turret.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.BRAKE
         // frDrive supplies the turret encoder signal; do not reset or command it here.
-        Encoders.init(hardwareMap)
+        Encoders.init(hardwareMap, autonomousPosition)
         battery = hardwareMap.voltageSensor.firstOrNull()
         batteryVoltage = 12.0
         lastBatteryReadNanos = 0L
@@ -39,7 +40,7 @@ object Turret {
     }
 
     fun start() {
-        // Re-seed after INIT in case the turret was moved before START.
+        // Refresh after INIT in case the turret moved before START.
         Encoders.seedAtCurrentPosition()
         targetDegrees = limitedTargetDegrees(Encoders.trueDegrees)
         active = true

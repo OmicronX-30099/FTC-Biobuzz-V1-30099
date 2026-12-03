@@ -32,7 +32,12 @@ public final class TurretEncoderTracker {
     }
 
     public void seed(double absoluteMotorDegrees, int relativeTicks, double approximateTurretDegrees) {
-        initialDegrees = estimateDegrees(absoluteMotorDegrees, approximateTurretDegrees);
+        seedRelative(estimateDegrees(absoluteMotorDegrees, approximateTurretDegrees), relativeTicks);
+    }
+
+    /** Restore a calibrated angle at a known encoder count without choosing an absolute revolution. */
+    public void seedRelative(double turretDegrees, int relativeTicks) {
+        initialDegrees = turretDegrees;
         initialTicks = relativeTicks;
     }
 

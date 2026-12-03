@@ -29,9 +29,12 @@ public class IntakeTest extends OpMode {
 
     @Override
     public void loop() {
-        Rollers.INSTANCE.update(gamepad1.right_trigger, gamepad1.left_trigger, gamepad1.left_bumper);
+        Rollers.INSTANCE.update(gamepad1, gamepad1.left_bumper);
         telemetryM.addData("Intake power (both motors)", Rollers.INSTANCE.getIntakePower());
         telemetryM.addData("Intake velocity target (ticks/s)", Rollers.INSTANCE.getIntakeVelocityTPS());
+        if (Rollers.INSTANCE.getIntakeCurrentLimitTripped()) {
+            telemetryM.addLine("Intake current limit tripped. Stop forward intake to reset.");
+        }
         telemetryM.update();
     }
 

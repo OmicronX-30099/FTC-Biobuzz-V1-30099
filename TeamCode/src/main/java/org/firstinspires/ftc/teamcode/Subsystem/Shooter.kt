@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.Subsystem
 
 import com.pedropathing.math.Pose
 import com.qualcomm.robotcore.hardware.DcMotorEx
+import com.qualcomm.robotcore.hardware.Gamepad
 import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.hardware.Servo
 import org.firstinspires.ftc.teamcode.Subsystem.Turret.Flywheel
@@ -15,6 +16,8 @@ object Shooter {
     enum class Mode { NORMAL, BACKUP, AUTO}
 
     private const val TURRET_TRANSLATION_LEAD_COMPENSATION_SECONDS = 0.1
+    private const val MIN_GATE_DISTANCE_INCHES = 33.0
+    private const val BLOCKED_SHOT_RUMBLE_MS = 100
 
     var sotmEnabled = true
         private set
@@ -27,7 +30,12 @@ object Shooter {
         private set
     var gateOpen: Boolean = false
         private set
-
+    var gateDistanceInches = Double.NaN
+        private set
+    val canOpenGate: Boolean
+        get() = mode == Mode.BACKUP ||
+            (gateDistanceInches.isFinite() && gateDistanceInches >= MIN_GATE_DISTANCE_INCHES)
+    private var gateBumperWasPressed = false
 
     val hood: Servo get() = Flywheel.hood
     val shooter: DcMotorEx get() = Flywheel.shooter
@@ -43,7 +51,8 @@ object Shooter {
         private set
     var predictedShotPose: Pose? = null
         private set
-    fun init(hardwareMap: HardwareMap) {
+    @JvmOverloads
+    fun init(hardwareMap: HardwareMap, initializeTurret: Boolean = true) {
         mode = Mode.NORMAL
         forceTurretZero = false
         sotmEnabled = true
@@ -53,9 +62,11 @@ object Shooter {
         rawShooterVelocity = shooter.velocity
         Flywheel.resetVelocityFilter(rawShooterVelocity)
         shooterVelocity = if (rawShooterVelocity.isFinite()) rawShooterVelocity else 0.0
-        Turret.init(hardwareMap)
+        if (initializeTurret) Turret.init(hardwareMap)
         gate.position = ServoPositions.GATE_CLOSED
         gateOpen = false
+        gateDistanceInches = Double.NaN
+        gateBumperWasPressed = false
         shooterPow = 0.0
         shotFlightTimeSeconds = Double.NaN
         predictedShotPose = null
@@ -75,9 +86,26 @@ object Shooter {
     }
 
     fun setGate(open: Boolean) {
-        if (open == gateOpen) return
-        gate.position = if (open) ServoPositions.GATE_OPEN else ServoPositions.GATE_CLOSED
-        gateOpen = open
+        val shouldOpen = open && canOpenGate
+        if (shouldOpen == gateOpen) return
+        gate.position = if (shouldOpen) ServoPositions.GATE_OPEN else ServoPositions.GATE_CLOSED
+        gateOpen = shouldOpen
+    }
+
+    fun updateGateFromGamepad(gamepad: Gamepad) {
+        val pressed = gamepad.left_bumper
+        if (pressed && !gateBumperWasPressed && !canOpenGate &&
+            gateDistanceInches < MIN_GATE_DISTANCE_INCHES) {
+            gamepad.rumble(BLOCKED_SHOT_RUMBLE_MS)
+        }
+        gateBumperWasPressed = pressed
+        setGate(pressed)
+    }
+
+    internal fun updateGateDistance(pose: Pose, goal: Pose = CurrAlliance.CurrGoal): Double {
+        gateDistanceInches = Math.hypot(goal.x() - pose.x(), goal.y() - pose.y())
+        if (!canOpenGate) setGate(false)
+        return gateDistanceInches
     }
 
     @JvmOverloads
@@ -97,7 +125,7 @@ object Shooter {
         rawShooterVelocity = shooter.velocity
         shooterVelocity = Flywheel.filterVelocity(rawShooterVelocity)
         val goal = CurrAlliance.CurrGoal
-        val currentDistance = Math.hypot(goal.x() - pose.x(), goal.y() - pose.y())
+        val currentDistance = updateGateDistance(pose, goal)
         var flightTime = FlightTimeInterpolator.atDistance(currentDistance)
         if (sotmEnabled && flightTime.isFinite() && flightTime >= 0.0 &&
             fieldVelocityXInchesPerSecond.isFinite() && fieldVelocityYInchesPerSecond.isFinite()) {
@@ -149,6 +177,7 @@ object Shooter {
         Turret.stop()
         gate.position = ServoPositions.GATE_CLOSED
         gateOpen = false
+        gateDistanceInches = Double.NaN
         shooterPow = 0.0
     }
 }

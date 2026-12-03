@@ -18,7 +18,8 @@ import org.firstinspires.ftc.teamcode.Subsystem.Turret.Encoders;
 import org.firstinspires.ftc.teamcode.Subsystem.Turret.Turret;
 import org.firstinspires.ftc.teamcode.Subsystem.Turret.Flywheel;
 import org.firstinspires.ftc.teamcode.control.ShooterRecoveryTimer;
-import org.firstinspires.ftc.teamcode.control.DistanceShotModel;
+import org.firstinspires.ftc.teamcode.control.DistanceShotInterpolator;
+import org.firstinspires.ftc.teamcode.Subsystem.Turret.ShotCalibration;
 import org.firstinspires.ftc.teamcode.Util.CurrAlliance;
 import org.firstinspires.ftc.teamcode.Util.ServoPositions;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
@@ -56,6 +57,7 @@ public class ShooterTest extends LinearOpMode {
     private MultipleTelemetry telemetryM;
     private FtcDashboard dashboard;
     private final ShooterRecoveryTimer recoveryTimer = new ShooterRecoveryTimer();
+    private final DistanceShotInterpolator.Shot distanceShot = new DistanceShotInterpolator.Shot();
     private long lastTelemetryNs;
     private long lastLoopStartNs;
     private double maximumLoopIntervalMs;
@@ -108,7 +110,7 @@ public class ShooterTest extends LinearOpMode {
         telemetryM.addLine("Press START to command shooter.");
         telemetryM.addLine("Right trigger: intake; left trigger: reverse; hold left bumper to open gate and feed.");
         telemetryM.addLine("Dashboard: ShooterTest/Flywheel shot controls.");
-        telemetryM.addLine("Distance polynomial enabled; disable USE_DISTANCE_VELOCITY for a manual TPS target.");
+        telemetryM.addLine("Distance interpolation enabled; disable USE_DISTANCE_VELOCITY for a manual TPS target.");
         telemetryM.addLine("Tune Flywheel KP (feedback), KS (static), KV (velocity feedforward) live.");
         telemetryM.addLine("Gains remain active across OpModes until app restart; save final values in code.");
         telemetryM.addLine("A toggles turret goal tracking. Place robot at (8.2, 7.3), heading 90 deg, before INIT.");
@@ -138,14 +140,17 @@ public class ShooterTest extends LinearOpMode {
         turretToggleWasPressed = turretTogglePressed;
 
         // Same control calls and order as TeleOpRed, using the selected test shot target.
-        Shooter.INSTANCE.setAutoFlywheel(USE_DISTANCE_VELOCITY
-                ? DistanceShotModel.velocityTPS(distanceToGoal) : TARGET_VELOCITY_TPS);
+        double targetVelocity = TARGET_VELOCITY_TPS;
+        if (USE_DISTANCE_VELOCITY) {
+            targetVelocity = DistanceShotInterpolator.sampleInto(distanceToGoal,
+                    ShotCalibration.DISTANCE_INCHES, ShotCalibration.VELOCITY_TPS,
+                    ShotCalibration.HOOD_POSITIONS, distanceShot) ? distanceShot.velocityTPS : 0.0;
+        }
+        Shooter.INSTANCE.setAutoFlywheel(targetVelocity);
         Shooter.INSTANCE.setAutoHood(HOOD_POSITION);
-        boolean shooting = gamepad1.left_bumper;
         Shooter.INSTANCE.update(pose);
-        Shooter.INSTANCE.setGate(shooting);
-        Rollers.INSTANCE.update(gamepad1.right_trigger, gamepad1.left_trigger,
-                Shooter.INSTANCE.getGateOpen());
+        Shooter.INSTANCE.updateGateFromGamepad(gamepad1);
+        Rollers.INSTANCE.update(gamepad1, Shooter.INSTANCE.getGateOpen());
 
         double velocity = Shooter.INSTANCE.getRawShooterVelocity();
         double filteredVelocity = Shooter.INSTANCE.getShooterVelocity();
@@ -169,6 +174,8 @@ public class ShooterTest extends LinearOpMode {
         telemetryM.addData("Robot pose", "%.2f, %.2f, %.1f deg", pose.x(), pose.y(),
                 Math.toDegrees(pose.heading()));
         telemetryM.addData("Distance to goal (in)", "%.2f", distanceToGoal);
+        telemetryM.addData("Goal position (in)", "%.2f, %.2f", goal.x(), goal.y());
+        telemetryM.addData("Gate range", Shooter.INSTANCE.getCanOpenGate() ? "eligible" : "blocked");
         telemetryM.addData("Gate open", Shooter.INSTANCE.getGateOpen());
         telemetryM.addData("Intake power", Rollers.INSTANCE.getIntakePower());
         telemetryM.addData("Intake velocity target (ticks/s)", Rollers.INSTANCE.getIntakeVelocityTPS());

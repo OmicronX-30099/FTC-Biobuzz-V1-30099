@@ -5,7 +5,6 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorEx
-import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.Servo
 import com.qualcomm.robotcore.hardware.PwmControl
 import com.pedropathing.math.Pose
@@ -28,8 +27,6 @@ class PhysicsShooterTest : LinearOpMode() {
         val shooter = hardwareMap.get(DcMotorEx::class.java, "shooter")
         val hood = hardwareMap.get(Servo::class.java, "hood")
         val gate = hardwareMap.get(Servo::class.java, "gate")
-        val left = hardwareMap.get(DcMotorEx::class.java, "left_intake")
-        val right = hardwareMap.get(DcMotorEx::class.java, "right_intake")
         val hubs = hardwareMap.getAll(LynxModule::class.java)
         val oldModes = hubs.map { it.bulkCachingMode }
         val localizer = PinpointLocalizer(hardwareMap, Constants.localizerConfig)
@@ -39,17 +36,15 @@ class PhysicsShooterTest : LinearOpMode() {
         val shot = PhysicsShot()
         val velocityTrim = PhysicsVelocityTrim()
         var lastShooterPower = 0.0
-        var lastIntakePower = 0.0
+        var rollersInitialized = false
         var lastHood = Double.NaN
         var gateOpen = false
         try {
-            for (motor in arrayOf(shooter, left, right)) {
-                motor.power = 0.0
-                motor.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
-            }
+            shooter.power = 0.0
+            shooter.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
             shooter.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT
-            left.direction = DcMotorSimple.Direction.FORWARD
-            right.direction = DcMotorSimple.Direction.REVERSE
+            Rollers.init(hardwareMap)
+            rollersInitialized = true
             hood.direction = Servo.Direction.FORWARD
             require(hood is PwmControl) { "Physics hood requires programmable PWM range" }
             // The supplied 90%-travel geometry requires 600–2400 us, not 500–2500 us.
@@ -127,12 +122,7 @@ class PhysicsShooterTest : LinearOpMode() {
                     gate.position = if (feed) ServoPositions.GATE_OPEN else ServoPositions.GATE_CLOSED
                     gateOpen = feed
                 }
-                val intakePower = if (feed) Rollers.SHOOTING_POWER else 0.0
-                if (intakePower != lastIntakePower) {
-                    left.power = intakePower
-                    right.power = intakePower
-                    lastIntakePower = intakePower
-                }
+                Rollers.setPower(if (feed) Rollers.SHOOTING_POWER else 0.0)
                 if (now-lastTelemetry >= 200_000_000L) {
                     telemetry.addLine("PROVISIONAL aerodynamic model; no SOTM. Read doc/PhysicsShooter.md.")
                     telemetry.addData("Distance (in)", distance)
@@ -166,8 +156,7 @@ class PhysicsShooterTest : LinearOpMode() {
         } finally {
             try {
                 shooter.power = 0.0
-                left.power = 0.0
-                right.power = 0.0
+                if (rollersInitialized) Rollers.stop()
                 gate.position = ServoPositions.GATE_CLOSED
             } finally {
                 hubs.forEachIndexed { i, hub -> hub.bulkCachingMode = oldModes[i] }

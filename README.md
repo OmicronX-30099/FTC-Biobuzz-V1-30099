@@ -41,9 +41,22 @@ gamepad1.right_stick_x)` followed by `follower.update()` every loop. Controls
 are robot-centric. The shooter receives `follower.pose()` from that same update.
 Drivetrain and localization configuration live in `pedro/Constants.java`.
 All four drive motors use BRAKE at initialization and in manual driving.
-Press gamepad1 Circle to reset X, Y, and heading to `(8.2, 7.3, 90 degrees)`.
-The reset occurs once per press. TeleOp automatically selects flywheel TPS and
-hood position from distance to the active goal. In source,
+
+Gamepad 1 has four pose resets. Each runs once per press. Coordinates are in
+Pedro field inches.
+
+| Button | Pose reset |
+| --- | --- |
+| R3 | With the robot against the top or bottom wall, snaps Y to the nearer wall and rounds heading to the nearest multiple of 90°. X is preserved. |
+| L3 | With the robot against the left or right wall, snaps X to the nearer wall and rounds heading to the nearest multiple of 90°. Y is preserved. |
+| Circle | Resets to the garden and clears shooting trim. Red is `(10.3, 7.3, 180°)` and blue is `(131.2, 134.2, 0°)`. The intake faces the alliance's side wall. |
+| PlayStation | Resets to the near-side flower pose. Red is `(56.8, 134.8, 270°)` and blue is `(83.3, 6.5, 90°)`. |
+
+The wall resets use 258 mm to the intake, 207 mm to either side, and 190 mm to
+the back, measured from the localization origin.
+
+TeleOp automatically selects flywheel TPS and hood position from distance to
+the active goal. In source,
 `Flywheel.AUTO_DISTANCE_SHOT` defaults to true; set it false to use the
 manual `TARGET_VELOCITY_TPS` and `HOOD_POSITION` settings instead. In manual mode,
 set target TPS to 0 to stop the flywheel. `ShotCalibration` stores the paired

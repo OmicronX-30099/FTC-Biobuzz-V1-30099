@@ -11,7 +11,6 @@ import com.qualcomm.robotcore.hardware.VoltageSensor
 import org.firstinspires.ftc.teamcode.Util.ServoPositions
 import org.firstinspires.ftc.teamcode.Util.CurrAlliance
 import org.firstinspires.ftc.teamcode.control.DistanceShotInterpolator
-import org.firstinspires.ftc.teamcode.control.DistanceShotModel
 import org.firstinspires.ftc.teamcode.control.FlywheelVelocityKalman
 import org.firstinspires.ftc.teamcode.control.ShooterVelocityController
 import kotlin.math.exp
@@ -22,7 +21,8 @@ object Flywheel {
     private const val REFERENCE_VOLTAGE = 12.0
     private const val BATTERY_SAMPLE_INTERVAL_NS = 100_000_000L
     private const val BATTERY_FILTER_TIME_CONSTANT_SECONDS = 3.0
-    const val BACKUP_TARGET_VELOCITY_TPS = 1600.0
+    const val MAX_TARGET_VELOCITY_TPS = 1540.0
+    const val BACKUP_TARGET_VELOCITY_TPS = 1380.0
     const val BACKUP_HOOD_POSITION = 0.27
     private var lastMotorPower = 0.0
     private var batterySensor: VoltageSensor? = null
@@ -37,7 +37,7 @@ object Flywheel {
     private val velocityFilter = FlywheelVelocityKalman()
     @JvmField @Volatile var VOLTAGE_COMPENSATION_ENABLED: Boolean = false
     @JvmField @Volatile var AUTO_DISTANCE_SHOT: Boolean = true
-    @JvmField @Volatile var TARGET_VELOCITY_TPS: Double = 1600.0
+    @JvmField @Volatile var TARGET_VELOCITY_TPS: Double = 1380.0
     @JvmField @Volatile var KALMAN_FILTER_ENABLED: Boolean = false
     @JvmField @Volatile var KALMAN_PROCESS_NOISE_TPS: Double = 20.0
     @JvmField @Volatile var KALMAN_MEASUREMENT_NOISE_TPS: Double = 30.0
@@ -57,7 +57,7 @@ object Flywheel {
     var goalTargetX: Double = 0.0
     var goalTargetY: Double = 0.0
     const val DEFAULT_KP: Double = 0.003
-    const val DEFAULT_KS: Double = 0.06
+    const val DEFAULT_KS: Double = 0.05
     const val DEFAULT_KV: Double = 0.000357
     // Live Dashboard gains shared by manual, distance, backup, and auto shots.
     @JvmField @Volatile var KP: Double = DEFAULT_KP
@@ -121,13 +121,13 @@ object Flywheel {
 
     @JvmOverloads
     fun update(pose: Pose, currentVelocity: Double, velocityOffsetTPS: Double = 0.0): Double {
-        updateDistanceToGoal(pose)
+        if (!prepareShot(pose)) return 0.0
 
         var requestedHoodPosition = HOOD_POSITION
         val baseVelocityTPS: Double
         if (AUTO_DISTANCE_SHOT) {
-            if (!DistanceShotModel.sampleInto(distanceToGoalInches,
-                    ShotCalibration.DISTANCE_INCHES,
+            if (!DistanceShotInterpolator.sampleInto(distanceToGoalInches,
+                    ShotCalibration.DISTANCE_INCHES, ShotCalibration.VELOCITY_TPS,
                     ShotCalibration.HOOD_POSITIONS, distanceShot)) {
                 return stopInvalidShot("Distance calibration invalid - shooter stopped")
             }
@@ -135,8 +135,8 @@ object Flywheel {
             requestedHoodPosition = distanceShot.hoodPosition
             calibratedVelocityTPS = baseVelocityTPS
             shotClamped = distanceShot.clamped
-            shotStatus = if (distanceShot.clamped) "Polynomial velocity; hood endpoint held"
-            else "Polynomial velocity; interpolated hood"
+            shotStatus = if (distanceShot.clamped) "Distance calibration: endpoint held"
+            else "Distance calibration: interpolated"
         } else {
             clearLutDiagnostics()
             baseVelocityTPS = TARGET_VELOCITY_TPS
@@ -147,11 +147,11 @@ object Flywheel {
             !velocityOffsetTPS.isFinite()) {
             return stopInvalidShot("Invalid shooter TPS/trim - shooter stopped")
         }
-        // Use the requested velocity directly so a fixed target remains exactly 1460 TPS.
-        flyWheelVelo = (baseVelocityTPS + velocityOffsetTPS).coerceAtLeast(0.0)
-        if (!flyWheelVelo.isFinite()) {
+        val requestedVelocityTPS = baseVelocityTPS + velocityOffsetTPS
+        if (!requestedVelocityTPS.isFinite()) {
             return stopInvalidShot("Shooter TPS overflow - shooter stopped")
         }
+        flyWheelVelo = requestedVelocityTPS.coerceIn(0.0, MAX_TARGET_VELOCITY_TPS)
 
         setHoodPosition(requestedHoodPosition)
         return updateMotorPower(currentVelocity)
@@ -163,18 +163,19 @@ object Flywheel {
         if (!velocityOffsetTPS.isFinite()) {
             return stopInvalidShot("Invalid shooter trim - shooter stopped")
         }
-        flyWheelVelo = (BACKUP_TARGET_VELOCITY_TPS + velocityOffsetTPS).coerceAtLeast(0.0)
+        flyWheelVelo = (BACKUP_TARGET_VELOCITY_TPS + velocityOffsetTPS)
+            .coerceIn(0.0, MAX_TARGET_VELOCITY_TPS)
         shotStatus = "Backup: ${flyWheelVelo.toInt()} TPS / hood $BACKUP_HOOD_POSITION"
         setHoodPosition(BACKUP_HOOD_POSITION)
         return updateMotorPower(currentVelocity)
     }
     fun updateAuto(pose: Pose, currentVelocity: Double, NewVelocity: Double, NewHood: Double): Double {
-        updateDistanceToGoal(pose)
+        if (!prepareShot(pose)) return 0.0
         clearLutDiagnostics()
         if (!NewVelocity.isFinite() || !NewHood.isFinite()) {
             return stopInvalidShot("Invalid shooter trim - shooter stopped")
         }
-        flyWheelVelo = (NewVelocity).coerceAtLeast(0.0)
+        flyWheelVelo = NewVelocity.coerceIn(0.0, MAX_TARGET_VELOCITY_TPS)
         setHoodPosition(NewHood)
         shotStatus = "Auto: ${flyWheelVelo.toInt()} TPS / hood $NewHood"
         return updateMotorPower(currentVelocity)
@@ -221,6 +222,13 @@ object Flywheel {
         val elapsedSeconds = elapsedNanos.coerceAtMost(2 * BATTERY_SAMPLE_INTERVAL_NS) / 1e9
         val alpha = 1.0 - exp(-elapsedSeconds / BATTERY_FILTER_TIME_CONSTANT_SECONDS)
         filteredBatteryVoltage += alpha * (median - filteredBatteryVoltage)
+    }
+
+    private fun prepareShot(pose: Pose): Boolean {
+        updateDistanceToGoal(pose)
+        if (distanceToGoalInches.isFinite()) return true
+        stopInvalidShot("Invalid distance - shooter stopped")
+        return false
     }
 
     private fun updateDistanceToGoal(pose: Pose) {

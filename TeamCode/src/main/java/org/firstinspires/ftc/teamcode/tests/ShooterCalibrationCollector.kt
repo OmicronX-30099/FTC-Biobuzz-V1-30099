@@ -7,7 +7,6 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorEx
-import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.PwmControl
 import com.qualcomm.robotcore.hardware.Servo
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil
@@ -31,8 +30,6 @@ class ShooterCalibrationCollector : LinearOpMode() {
         val shooter = hardwareMap.get(DcMotorEx::class.java, "shooter")
         val hood = hardwareMap.get(Servo::class.java, "hood")
         val gate = hardwareMap.get(Servo::class.java, "gate")
-        val left = hardwareMap.get(DcMotorEx::class.java, "left_intake")
-        val right = hardwareMap.get(DcMotorEx::class.java, "right_intake")
         val hubs = hardwareMap.getAll(LynxModule::class.java)
         val oldModes = hubs.map { it.bulkCachingMode }
         val settings = CalibrationSettings()
@@ -41,14 +38,13 @@ class ShooterCalibrationCollector : LinearOpMode() {
         val startPose = Pose(8.2, 7.3, Math.toRadians(90.0))
         var started = false
         var turretInitialized = false
+        var rollersInitialized = false
         try {
-            for (motor in arrayOf(shooter, left, right)) {
-                motor.power = 0.0
-                motor.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
-            }
+            shooter.power = 0.0
+            shooter.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
             shooter.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT
-            left.direction = DcMotorSimple.Direction.FORWARD
-            right.direction = DcMotorSimple.Direction.REVERSE
+            Rollers.init(hardwareMap)
+            rollersInitialized = true
             hood.direction = Servo.Direction.FORWARD
             require(hood is PwmControl) { "Calibration hood requires programmable PWM range" }
             hood.pwmRange = PwmControl.PwmRange(PhysicsShooter.PWM_MIN_US, PhysicsShooter.PWM_MAX_US)
@@ -85,7 +81,6 @@ class ShooterCalibrationCollector : LinearOpMode() {
             var feedLatch = false
             var gateOpen = false
             var motorPower = 0.0
-            var intakePower = 0.0
             var hoodCommand = Double.NaN
             var settledSince = 0L
             var previousTarget = Double.NaN
@@ -149,10 +144,7 @@ class ShooterCalibrationCollector : LinearOpMode() {
                     gate.position = if (feed) ServoPositions.GATE_OPEN else ServoPositions.GATE_CLOSED
                     gateOpen = feed
                 }
-                val transferPower = if (feed) Rollers.SHOOTING_POWER else 0.0
-                if (transferPower != intakePower) {
-                    left.power = transferPower; right.power = transferPower; intakePower = transferPower
-                }
+                Rollers.setPower(if (feed) Rollers.SHOOTING_POWER else 0.0)
                 val scorePressed = gamepad1.square && !wasSquare
                 val missPressed = gamepad1.triangle && !wasTriangle
                 if (!feed && scorePressed != missPressed && (scorePressed || missPressed)) {
@@ -191,8 +183,8 @@ class ShooterCalibrationCollector : LinearOpMode() {
             try {
                 try { if (turretInitialized) Turret.stop() } finally {
                     try { shooter.power = 0.0 } finally {
-                        try { left.power = 0.0 } finally {
-                            try { right.power = 0.0 } finally { gate.position = ServoPositions.GATE_CLOSED }
+                        try { if (rollersInitialized) Rollers.stop() } finally {
+                            gate.position = ServoPositions.GATE_CLOSED
                         }
                     }
                 }

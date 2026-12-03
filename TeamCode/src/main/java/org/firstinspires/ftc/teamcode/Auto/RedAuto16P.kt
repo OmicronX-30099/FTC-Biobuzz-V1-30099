@@ -47,6 +47,7 @@ class RedAuto16P: OpMode()  {
     private var turretParkStarted = false
 
     override fun init() {
+        OpModeStorage.autonomousEndTurretPosition = null
         Scheduler.reset()
         autoShooting = false
         autoIntaking = false
@@ -170,7 +171,13 @@ class RedAuto16P: OpMode()  {
         autoIntaking = false
         mechanismUpdatesEnabled = false
         try {
-            if (shooterInitialized) Shooter.stop()
+            if (shooterInitialized) {
+                Shooter.stop()
+                if (autoStartNanos != 0L) {
+                    hubs.forEach { it.clearBulkCache() }
+                    OpModeStorage.autonomousEndTurretPosition = Encoders.capturePosition()
+                }
+            }
         } finally {
             try {
                 if (rollersInitialized) Rollers.stop()

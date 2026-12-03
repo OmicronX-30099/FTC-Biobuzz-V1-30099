@@ -6,6 +6,8 @@ import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.teamcode.control.TurretEncoderTracker
 
 object Encoders {
+    data class Position(val degrees: Double, val ticks: Int)
+
     lateinit var absEncoder: AnalogInput
         private set
     lateinit var relEncoder: DcMotorEx
@@ -13,6 +15,7 @@ object Encoders {
     private lateinit var tracker: TurretEncoderTracker
     private var fullScaleVolts = 3.3
     private var initialEstimate = 0.0
+    private var restoredFromAuto = false
     private var lastAbsoluteReadNanos = 0L
 
     var trueDegrees = 0.0
@@ -34,7 +37,7 @@ object Encoders {
     var calibrationAccepted = false
         private set
 
-    fun init(hardwareMap: HardwareMap) {
+    fun init(hardwareMap: HardwareMap, autonomousPosition: Position? = null) {
         absEncoder = hardwareMap.get(AnalogInput::class.java, TurretConfig.ABSOLUTE_ENCODER_NAME)
         relEncoder = hardwareMap.get(DcMotorEx::class.java, TurretConfig.RELATIVE_ENCODER_NAME)
         fullScaleVolts = TurretConfig.ABSOLUTE_FULL_SCALE_VOLTS
@@ -51,15 +54,23 @@ object Encoders {
         calibrationErrorDegrees = Double.NaN
         largestCalibrationErrorDegrees = 0.0
         calibrationAccepted = false
+        restoredFromAuto = autonomousPosition != null
+        autonomousPosition?.let { tracker.seedRelative(it.degrees, it.ticks) }
         seedAtCurrentPosition()
     }
 
     fun seedAtCurrentPosition() {
         readAbsolute()
         val ticks = relEncoder.currentPosition
-        tracker.seed(absoluteMotorDegrees, ticks, initialEstimate)
+        if (!restoredFromAuto) tracker.seed(absoluteMotorDegrees, ticks, initialEstimate)
         trueDegrees = tracker.positionDegrees(ticks)
         velocityDegreesPerSecond = 0.0
+    }
+
+    fun capturePosition(): Position? {
+        val ticks = relEncoder.currentPosition
+        val degrees = tracker.positionDegrees(ticks)
+        return if (degrees.isFinite()) Position(degrees, ticks) else null
     }
 
     @JvmOverloads

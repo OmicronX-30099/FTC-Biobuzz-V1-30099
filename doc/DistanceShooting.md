@@ -8,15 +8,16 @@ for turret aiming and shot distance.
 
 Either gamepad's D-pad left/right adds -2/+2 degrees per press to the turret's
 aim target without changing localized robot heading. D-pad up/down adds/subtracts
-20 ticks/second per press from flywheel TPS (clipped at zero). Cross toggles the
-shooter mode, and Circle restores the starting pose and clears both accumulated
-offsets. These controls work from either gamepad. Holding a button does not repeat.
+20 ticks/second per press from flywheel TPS (clipped at zero). Gamepad 1 Cross
+toggles the shooter mode. Gamepad 1 Circle resets to the garden pose and clears
+both accumulated offsets. Holding a button does not repeat.
 
 Backup shooter mode uses a fixed default target of `1480 TPS` and hood position
 `0.25`. The D-pad up/down TPS trim also applies in this mode.
 
-`TeleOpBlue` selects Blue alliance goals and resets to `(133.3, 7.3, 90°)`,
-mirroring the Red start X coordinate across `x = 70.75`.
+Both alliances can also recalibrate pose at a wall or at the near-side flower.
+See the [TeleOp drive controls](../README.md#teleop-drive) for the reset buttons
+and landmark poses.
 
 ## Calibration and model choice
 

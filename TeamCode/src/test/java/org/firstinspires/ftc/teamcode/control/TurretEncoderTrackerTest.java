@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.control;
 
+import org.firstinspires.ftc.teamcode.Subsystem.Turret.TurretConfig;
 import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -82,6 +83,17 @@ public class TurretEncoderTrackerTest {
         assertEquals(-75, tracker.positionDegrees(1000), 1e-9);
         assertTrue(tracker.correctFromAbsolute(337.5, 1000, 15));
         assertEquals(-75, tracker.positionDegrees(1000), 1e-9);
+    }
+
+    @Test
+    public void backupCorrectionAccepts35DegreesAndRejects36() {
+        TurretEncoderTracker tracker = tracker(false);
+        tracker.seed(0, 0, 160);
+        // The motor-side readings correspond to +36 and +35 turret degrees.
+        assertFalse(tracker.correctFromAbsolute(198.0, 0, TurretConfig.BACKUP_MAX_CORRECTION_DEG));
+        assertEquals(160, tracker.positionDegrees(0), 1e-9);
+        assertTrue(tracker.correctFromAbsolute(202.5, 0, TurretConfig.BACKUP_MAX_CORRECTION_DEG));
+        assertEquals(195, tracker.positionDegrees(0), 1e-9);
     }
 
     @Test

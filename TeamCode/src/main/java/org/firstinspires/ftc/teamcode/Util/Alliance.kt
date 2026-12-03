@@ -44,9 +44,9 @@ open class Alliance(
 object RedAlliance: Alliance(58.5, 53.0) {
     // Turret-only targets, independent of the goal coordinates used for shot distance.
     @JvmField @Volatile var AIM_1_X = 58.5
-    @JvmField @Volatile var AIM_1_Y = 58.0
+    @JvmField @Volatile var AIM_1_Y = 53.0
     @JvmField @Volatile var AIM_2_X = 58.5
-    @JvmField @Volatile var AIM_2_Y = 141.5-58.0
+    @JvmField @Volatile var AIM_2_Y = 141.5-53.0
 
     override val AimPose1: Pose get() = aim1At(AIM_1_X, AIM_1_Y)
     override val AimPose2: Pose get() = aim2At(AIM_2_X, AIM_2_Y)
