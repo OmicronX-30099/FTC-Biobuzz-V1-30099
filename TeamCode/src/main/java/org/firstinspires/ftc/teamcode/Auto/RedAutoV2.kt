@@ -7,12 +7,10 @@ import com.pedropathing.ivy.Command
 import com.pedropathing.ivy.Scheduler
 import com.pedropathing.ivy.commands.Commands.instant
 import com.pedropathing.ivy.commands.Commands.waitMs
-import com.pedropathing.ivy.commands.Commands.waitUntil
 import com.pedropathing.ivy.groups.Groups.parallel
 import com.pedropathing.ivy.groups.Groups.race
 import com.pedropathing.ivy.groups.Groups.sequential
 import com.pedropathing.ivy.pedro.PedroCommands.follow
-import com.pedropathing.ivy.pedro.PedroCommands.hold
 import com.pedropathing.math.Pose
 import com.pedropathing.paths.Path
 import com.pedropathing.paths.interpolator.Interpolator
@@ -75,44 +73,38 @@ class RedAutoV2 : OpMode() {
 
         routine = sequential(
             waitMs(2000.0),
-            shootFor(1000.0),
+            shootFor(700.0),
             instant { setShotTarget(shootcornernear) },
             setIntaking(true),
             follow(follower, intakecorner()),
             follow(follower, shootcornernear()),
             setIntaking(false),
-            waitMs(500.0),
-            shootFor(150.0),
+            //waitMs(500.0),
+            //shootFor(150.0),
             instant { setShotTarget(shootcornerfar) },
             follow(follower, shootcornerfar()),
             waitMs(500.0),
-            shootFor(300.0),
+            shootFor(1000.0),
             // All remaining shots are also at (34, 130); retain the far-corner target.
             setIntaking(true),
-            race(
-                followWithFlowers(intaketopflower(), down = true),
-                watchForStall(2)
-            ),
-            hold(follower, intaketopflower),
+            followFlowerIntake(follower, intaketopflower()),
             waitMs(1000.0),
             setIntaking(false),
             followWithFlowers(shoottopflower(), down = false),
             waitMs(500.0),
-            shootFor(1200.0),
+            shootFor(1000.0),
             follow(follower, intakesideflowerpart1()),
             setIntaking(true),
-            race(
-                followWithFlowers(intakesideflowerpart2(), down = true),
-                watchForStall(2)
-            ),
-            hold(follower, intakesideflowerpart2),
+            followFlowerIntake(follower, intakesideflowerpart2()),
             waitMs(1000.0),
             setIntaking(false),
             followWithFlowers(shootsideflowerpart1(), down = false),
             follow(follower, shootsideflowerpart2()),
             waitMs(500.0),
-            shootFor(1200.0),
-            follow(follower, park()),
+            shootFor(1000.0, stopFlywheelAfterShot = true),
+            follow(follower, parkApproach()),
+            race(follow(follower, parkPush()), waitMs(4000.0)),
+            instant { follower.stop() },
             finishAuto()
         )
     }
@@ -144,8 +136,9 @@ class RedAutoV2 : OpMode() {
             Shooter.update(pose)
             Shooter.setGate(shooting)
             Rollers.update(if (intaking) 1.0f else 0.0f, 0.0f, Shooter.gateOpen)
-        } else if (turretParkStarted) {
-            Turret.updateToDegrees(0.0)
+        } else {
+            Shooter.updateAutoFlywheelStop()
+            if (turretParkStarted) Turret.updateToDegrees(0.0)
         }
         telemetry.addData("Position", "%.1f / %.1f", pose.x(), pose.y())
         telemetry.addData("Shooting / intaking", "%s / %s", shooting, intaking)
@@ -183,10 +176,13 @@ class RedAutoV2 : OpMode() {
         }
     }
 
-    private fun shootFor(durationMs: Double): Command = sequential(
+    private fun shootFor(durationMs: Double, stopFlywheelAfterShot: Boolean = false): Command = sequential(
         instant { shooting = shotTargetValid },
         waitMs(durationMs),
-        instant { shooting = false }
+        instant {
+            shooting = false
+            if (stopFlywheelAfterShot) Shooter.targetAutoFlywheelZero()
+        }
     )
 
     private fun followWithFlowers(path: Path, down: Boolean): Command = parallel(
@@ -212,55 +208,10 @@ class RedAutoV2 : OpMode() {
     private fun finishAuto(): Command = instant {
         shooting = false
         intaking = false
-        Shooter.stop()
+        Shooter.stopAimingAndFeeding()
         if (turretParkStarted) Turret.parkAtZero()
         Rollers.stop()
         mechanismsEnabled = false
-    }
-
-    private fun watchForStall(waitSec: Int): Command {
-        val wait = waitSec.toLong() * 1_000_000_000L
-        var lastX = 0.0
-        var lastY = 0.0
-        var lastProgressNanos = 0L
-        var wasNearEndpoint = false
-
-        return sequential(
-            instant {
-                val pose = follower.pose()
-                lastX = pose.x()
-                lastY = pose.y()
-                lastProgressNanos = System.nanoTime()
-                wasNearEndpoint = false
-            },
-            waitUntil {
-                val now = System.nanoTime()
-                val pose = follower.pose()
-                val nearEndpoint = follower.distanceToEndpoint() < 10.0
-
-                if (!nearEndpoint) {
-                    // Only watch for a stall once we're near the target.
-                    lastX = pose.x()
-                    lastY = pose.y()
-                    lastProgressNanos = now
-                    wasNearEndpoint = false
-                } else if (!wasNearEndpoint) {
-                    // Start the two-second timer when we enter the target area.
-                    lastX = pose.x()
-                    lastY = pose.y()
-                    lastProgressNanos = now
-                    wasNearEndpoint = true
-                } else if (hypot(pose.x() - lastX, pose.y() - lastY) >= 1.0) {
-                    // Movement of at least 1 inch counts as progress.
-                    lastX = pose.x()
-                    lastY = pose.y()
-                    lastProgressNanos = now
-                }
-
-                wasNearEndpoint &&
-                        now - lastProgressNanos >= wait
-            }
-        )
     }
 
     private val poseFactory = PoseFactory.degrees()
@@ -272,16 +223,19 @@ class RedAutoV2 : OpMode() {
     private val shootcornerfarSegment2Start = poseFactory.of(34.0, 130.0, 180.0)
     private val shootcornerfarSegment2End = poseFactory.of(34.0, 130.0, 90.0)
     private val shootcornerfarSegment3Heading = poseFactory.of(34.0, 130.0, 90.0)
-    private val intaketopflower = poseFactory.of(48.3, 126.8, 90.0)
+    private val intaketopflower = poseFactory.of(48.3, 126.5, 90.0)
     private val intaketopflowerControl1 = poseFactory.of(34.0, 100.0, 0.0)
     private val shoottopflower = poseFactory.of(34.0, 130.0, 90.0)
     private val shoottopflowerControl1 = poseFactory.of(34.0, 100.0, 0.0)
     private val intakesideflowerpart1 = poseFactory.of(34.0, 47.8, 90.0)
-    private val intakesideflowerpart2 = poseFactory.of(14.5 , 47.8, 180.0)
+    private val intakesideflowerpart2 = poseFactory.of(14.25 , 47.8, 180.0)
     private val shootsideflowerpart1 = poseFactory.of(30.0, 47.8, 180.0)
     private val shootsideflowerpart2 = poseFactory.of(34.0, 130.0, 90.0)
-    private val park = poseFactory.of(10.0, 115.0, 90.0)
-    private val parkControl1 = poseFactory.of(10.0, 130.0, 0.0)
+    // Line up south of the partner before driving north along the loading zone.
+    private val parkApproach = poseFactory.of(10.0, 63.0, 90.0)
+    private val parkApproachControl1 = poseFactory.of(34.0, 60.0, 0.0)
+    private val parkApproachControl2 = poseFactory.of(34.0, 50.0, 0.0)
+    private val park = poseFactory.of(10.0, 100.0, 90.0)
 
     private fun intakecorner(): Path = Paths.line(start, intakecorner).constant(intakecorner)
         .with(Constants.foresightConfig.maxPathSpeed.at(0.5))
@@ -315,5 +269,11 @@ class RedAutoV2 : OpMode() {
     private fun shootsideflowerpart2(): Path =
         Paths.line(shootsideflowerpart1, shootsideflowerpart2).constant(shootsideflowerpart2)
 
-    private fun park(): Path = Paths.curve(shootsideflowerpart2, parkControl1, park).constant(park)
+    private fun parkApproach(): Path =
+        Paths.curve(shootsideflowerpart2, parkApproachControl1, parkApproachControl2, parkApproach)
+            .constant(parkApproach)
+            .with(Constants.foresightConfig.maxPathSpeed.at(0.7))
+
+    private fun parkPush(): Path = Paths.line(parkApproach, park).constant(park)
+        .with(Constants.foresightConfig.maxPathSpeed.at(0.5))
 }

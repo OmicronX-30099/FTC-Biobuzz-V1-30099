@@ -22,9 +22,10 @@ public class ShooterVelocityControllerTest {
     }
 
     @Test
-    public void clipsSpinupToFullPowerAndOverspeedToCoasting() {
+    public void clipsPowerAtFullForwardAndFullReverse() {
         assertEquals(1.0, power(1000.0, 0.0), 0.0);
-        assertEquals(0.0, power(1000.0, 1500.0), 0.0);
+        assertEquals(-0.11, power(1000.0, 1200.0), 1e-12);
+        assertEquals(-1.0, power(1000.0, 1500.0), 0.0);
     }
 
     @Test
@@ -32,6 +33,16 @@ public class ShooterVelocityControllerTest {
         assertEquals(0.0, power(0.0, -1000.0), 0.0);
         assertEquals(0.0, power(0.999, 0.0), 0.0);
         assertEquals(0.0, power(-0.999, 0.0), 0.0);
+    }
+
+    @Test
+    public void activeZeroTargetUsesFeedbackInEitherDirection() {
+        assertEquals(-0.3, ShooterVelocityController.calculate(
+                0.0, 100.0, 0.003, 0.09, 0.0004, 1.0, true), 1e-12);
+        assertEquals(0.3, ShooterVelocityController.calculate(
+                0.0, -100.0, 0.003, 0.09, 0.0004, 1.0, true), 1e-12);
+        assertEquals(0.0, ShooterVelocityController.calculate(
+                0.0, Double.NaN, 0.003, 0.09, 0.0004, 1.0, true), 0.0);
     }
 
     @Test

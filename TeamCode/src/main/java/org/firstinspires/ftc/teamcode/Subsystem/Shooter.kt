@@ -41,6 +41,7 @@ object Shooter {
     val shooter: DcMotorEx get() = Flywheel.shooter
     var autoFlywheel: Double = 0.0
     var autoHood: Double = 0.0
+    private var regulateAutoStop = false
     var shooterPow: Double = 0.0
     var rawShooterVelocity: Double = 0.0
         private set
@@ -54,6 +55,7 @@ object Shooter {
     @JvmOverloads
     fun init(hardwareMap: HardwareMap, initializeTurret: Boolean = true) {
         mode = Mode.NORMAL
+        regulateAutoStop = false
         forceTurretZero = false
         sotmEnabled = true
         gate = hardwareMap.get(Servo::class.java, "gate")
@@ -122,8 +124,7 @@ object Shooter {
         velocityOffsetTPS: Double = 0.0,
         aimOffsetDegrees: Double = 0.0
     ) {
-        rawShooterVelocity = shooter.velocity
-        shooterVelocity = Flywheel.filterVelocity(rawShooterVelocity)
+        updateFlywheelVelocity()
         val goal = CurrAlliance.CurrGoal
         val currentDistance = updateGateDistance(pose, goal)
         var flightTime = FlightTimeInterpolator.atDistance(currentDistance)
@@ -155,29 +156,46 @@ object Shooter {
                 flightTime + TURRET_TRANSLATION_LEAD_COMPENSATION_SECONDS)
         } else pose
         this.predictedShotPose = predictedShotPose
-        if (mode == Mode.BACKUP) {
-            shooterPow = Flywheel.updateBackup(predictedShotPose, shooterVelocity, velocityOffsetTPS)
-            Turret.updateToDegrees(0.0, recalibrateFromAbsolute = true)
+        shooterPow = when {
+            regulateAutoStop -> Flywheel.regulateAutoStop(rawShooterVelocity)
+            mode == Mode.BACKUP -> Flywheel.updateBackup(predictedShotPose, shooterVelocity, velocityOffsetTPS)
+            mode == Mode.AUTO -> Flywheel.updateAuto(predictedShotPose, shooterVelocity, autoFlywheel, autoHood)
+            else -> Flywheel.update(predictedShotPose, shooterVelocity, velocityOffsetTPS)
         }
-        else if (mode == Mode.AUTO) {
-            shooterPow = Flywheel.updateAuto(predictedShotPose, shooterVelocity, autoFlywheel, autoHood)
-            if (forceTurretZero) Turret.updateToDegrees(0.0)
-            else Turret.update(turretAimingPose, aimOffsetDegrees)
-        }
-        else
-        {
-            shooterPow = Flywheel.update(predictedShotPose, shooterVelocity, velocityOffsetTPS)
-            if (forceTurretZero) Turret.updateToDegrees(0.0)
-            else Turret.update(turretAimingPose, aimOffsetDegrees)
+        when {
+            mode == Mode.BACKUP -> Turret.updateToDegrees(0.0, recalibrateFromAbsolute = true)
+            forceTurretZero -> Turret.updateToDegrees(0.0)
+            else -> Turret.update(turretAimingPose, aimOffsetDegrees)
         }
     }
 
+    fun targetAutoFlywheelZero() {
+        autoFlywheel = 0.0
+        regulateAutoStop = true
+    }
+
+    fun updateAutoFlywheelStop() {
+        if (!regulateAutoStop) return
+        updateFlywheelVelocity()
+        shooterPow = Flywheel.regulateAutoStop(rawShooterVelocity)
+    }
+
+    private fun updateFlywheelVelocity() {
+        rawShooterVelocity = shooter.velocity
+        shooterVelocity = Flywheel.filterVelocity(rawShooterVelocity)
+    }
+
     fun stop() {
+        regulateAutoStop = false
         Flywheel.stop()
+        shooterPow = 0.0
+        stopAimingAndFeeding()
+    }
+
+    internal fun stopAimingAndFeeding() {
         Turret.stop()
         gate.position = ServoPositions.GATE_CLOSED
         gateOpen = false
         gateDistanceInches = Double.NaN
-        shooterPow = 0.0
     }
 }

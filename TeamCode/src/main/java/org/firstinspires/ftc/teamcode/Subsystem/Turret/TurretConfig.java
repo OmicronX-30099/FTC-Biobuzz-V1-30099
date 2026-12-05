@@ -15,8 +15,7 @@ public final class TurretConfig {
     public static double TICKS_PER_MOTOR_REV = 384.5;
     public static double MOTOR_REVS_PER_TURRET_REV = 4.5;
     public static double ABSOLUTE_FULL_SCALE_VOLTS = 3.3;
-    public static double ABSOLUTE_ZERO_DEG = 63.45;
-    // Selects the starting revolution of the motor-side absolute encoder.
+    public static double ABSOLUTE_ZERO_DEG = 8.0;    // Selects the starting revolution of the motor-side absolute encoder.
     // Keep this within 40 turret degrees of the physical starting angle.
     public static double INITIAL_TURRET_ESTIMATE_DEG = 0.0;
     // Backup calibration uses the nearest absolute revolution; the absolute pattern repeats every 80°.

@@ -109,7 +109,7 @@ class RedAuto16P: OpMode()  {
             follow(follower, path13()),
             follow(follower, path14()),
             waitMs(500.0),
-            shootForOneSecond(),
+            shootForOneSecond(stopFlywheelAfterShot = true),
             follow(follower, path15()),
             finishAuto()
         )
@@ -141,8 +141,9 @@ class RedAuto16P: OpMode()  {
             Shooter.update(pose)
             Shooter.setGate(autoShooting)
             Rollers.update(if (autoIntaking) 1.0f else 0.0f, 0.0f, Shooter.gateOpen)
-        } else if (turretParkStarted) {
-            Turret.updateToDegrees(0.0)
+        } else {
+            Shooter.updateAutoFlywheelStop()
+            if (turretParkStarted) Turret.updateToDegrees(0.0)
         }
 
         telemetry.addData("x", pose.x())
@@ -189,10 +190,13 @@ class RedAuto16P: OpMode()  {
         }
     }
 
-    private fun shootForOneSecond(): Command = sequential(
+    private fun shootForOneSecond(stopFlywheelAfterShot: Boolean = false): Command = sequential(
         instant { autoShooting = true },
         waitMs(1000.0),
-        instant { autoShooting = false }
+        instant {
+            autoShooting = false
+            if (stopFlywheelAfterShot) Shooter.targetAutoFlywheelZero()
+        }
     )
 
     private fun watchForStall(waitSec: Int): Command {
@@ -247,7 +251,7 @@ class RedAuto16P: OpMode()  {
     private fun finishAuto(): Command = instant {
         autoShooting = false
         autoIntaking = false
-        Shooter.stop()
+        Shooter.stopAimingAndFeeding()
         if (turretParkStarted) {
             Turret.parkAtZero()
         }

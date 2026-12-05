@@ -13,7 +13,7 @@ object Rollers {
     const val INTAKE_POWER = 1.0
     const val SHOOTING_POWER = 0.45
     const val REVERSE_VELOCITY_TPS = -800.0
-    private const val MAX_INTAKE_CURRENT_AMPS = 10.0
+    private const val MAX_INTAKE_CURRENT_AMPS = 14.0
     private const val CURRENT_LIMIT_RUMBLE_MS = 100
     var POWER_EPSILON = 0.01
     var rollBool: Boolean = false

@@ -8,8 +8,8 @@ import static org.junit.Assert.*;
 public class DistanceShotInterpolatorTest {
     @Test
     public void preservesEveryMeasuredFlywheelVelocity() {
-        double[] distances = {40, 45, 50, 55, 60, 70, 75, 80, 85};
-        double[] velocities = {1380, 1380, 1380, 1380, 1400, 1440, 1480, 1500, 1520};
+        double[] distances = {33, 35, 40, 45, 50, 55, 60, 70, 75, 80, 85};
+        double[] velocities = {1320, 1340, 1360, 1380, 1380, 1400, 1440, 1480, 1540, 1620, 1740};
         for (int i = 0; i < distances.length; i++) {
             DistanceShotInterpolator.Shot shot = sample(distances[i]);
             assertNotNull(shot);
@@ -24,21 +24,21 @@ public class DistanceShotInterpolatorTest {
         assertEquals(1380, shot.velocityTPS, 1e-9);
         assertEquals(0.25, shot.hoodPosition, 1e-12);
         shot = sample(57.5);
-        assertEquals(1390, shot.velocityTPS, 1e-9);
+        assertEquals(1420, shot.velocityTPS, 1e-9);
         assertEquals(0.2025, shot.hoodPosition, 1e-12);
         shot = sample(72.5);
-        assertEquals(1460, shot.velocityTPS, 1e-9);
+        assertEquals(1510, shot.velocityTPS, 1e-9);
         assertEquals(0.20, shot.hoodPosition, 1e-12);
     }
 
     @Test
     public void holdsBothCalibrationEndpoints() {
-        DistanceShotInterpolator.Shot close = sample(Math.nextDown(40.0));
-        assertEquals(1380, close.velocityTPS, 0);
+        DistanceShotInterpolator.Shot close = sample(Math.nextDown(33.0));
+        assertEquals(1320, close.velocityTPS, 0);
         assertEquals(0.29, close.hoodPosition, 0);
         assertTrue(close.clamped);
         DistanceShotInterpolator.Shot far = sample(200);
-        assertEquals(1520, far.velocityTPS, 0);
+        assertEquals(1740, far.velocityTPS, 0);
         assertEquals(0.20, far.hoodPosition, 0);
         assertTrue(far.clamped);
     }

@@ -22,6 +22,7 @@ object Flywheel {
     private const val BATTERY_SAMPLE_INTERVAL_NS = 100_000_000L
     private const val BATTERY_FILTER_TIME_CONSTANT_SECONDS = 3.0
     const val MAX_TARGET_VELOCITY_TPS = 1540.0
+    private const val MAX_CALIBRATED_VELOCITY_TPS = 1740.0
     const val BACKUP_TARGET_VELOCITY_TPS = 1380.0
     const val BACKUP_HOOD_POSITION = 0.27
     private var lastMotorPower = 0.0
@@ -56,7 +57,7 @@ object Flywheel {
 
     var goalTargetX: Double = 0.0
     var goalTargetY: Double = 0.0
-    const val DEFAULT_KP: Double = 0.003
+    const val DEFAULT_KP: Double = 0.005
     const val DEFAULT_KS: Double = 0.05
     const val DEFAULT_KV: Double = 0.000357
     // Live Dashboard gains shared by manual, distance, backup, and auto shots.
@@ -124,8 +125,9 @@ object Flywheel {
         if (!prepareShot(pose)) return 0.0
 
         var requestedHoodPosition = HOOD_POSITION
+        val autoDistanceShot = AUTO_DISTANCE_SHOT
         val baseVelocityTPS: Double
-        if (AUTO_DISTANCE_SHOT) {
+        if (autoDistanceShot) {
             if (!DistanceShotInterpolator.sampleInto(distanceToGoalInches,
                     ShotCalibration.DISTANCE_INCHES, ShotCalibration.VELOCITY_TPS,
                     ShotCalibration.HOOD_POSITIONS, distanceShot)) {
@@ -151,7 +153,9 @@ object Flywheel {
         if (!requestedVelocityTPS.isFinite()) {
             return stopInvalidShot("Shooter TPS overflow - shooter stopped")
         }
-        flyWheelVelo = requestedVelocityTPS.coerceIn(0.0, MAX_TARGET_VELOCITY_TPS)
+        val maxVelocityTPS = if (autoDistanceShot) MAX_CALIBRATED_VELOCITY_TPS
+            else MAX_TARGET_VELOCITY_TPS
+        flyWheelVelo = requestedVelocityTPS.coerceIn(0.0, maxVelocityTPS)
 
         setHoodPosition(requestedHoodPosition)
         return updateMotorPower(currentVelocity)
@@ -175,19 +179,26 @@ object Flywheel {
         if (!NewVelocity.isFinite() || !NewHood.isFinite()) {
             return stopInvalidShot("Invalid shooter trim - shooter stopped")
         }
-        flyWheelVelo = NewVelocity.coerceIn(0.0, MAX_TARGET_VELOCITY_TPS)
+        flyWheelVelo = NewVelocity.coerceIn(0.0, MAX_CALIBRATED_VELOCITY_TPS)
         setHoodPosition(NewHood)
         shotStatus = "Auto: ${flyWheelVelo.toInt()} TPS / hood $NewHood"
         return updateMotorPower(currentVelocity)
     }
 
-    private fun updateMotorPower(currentVelocity: Double): Double {
+    fun regulateAutoStop(currentVelocity: Double): Double {
+        flyWheelVelo = 0.0
+        clearLutDiagnostics()
+        shotStatus = "Auto: 0 TPS"
+        return updateMotorPower(currentVelocity, regulateZeroTarget = true)
+    }
+
+    private fun updateMotorPower(currentVelocity: Double, regulateZeroTarget: Boolean = false): Double {
         updateBatteryVoltage()
         val voltageScale = if (VOLTAGE_COMPENSATION_ENABLED && filteredBatteryVoltage.isFinite()) {
             REFERENCE_VOLTAGE / filteredBatteryVoltage
         } else 1.0
         val power = ShooterVelocityController.calculate(flyWheelVelo, currentVelocity,
-            KP, KS, KV, voltageScale)
+            KP, KS, KV, voltageScale, regulateZeroTarget)
         applyMotorPower(power)
         return power
     }
