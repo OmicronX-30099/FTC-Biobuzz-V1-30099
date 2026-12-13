@@ -20,6 +20,7 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode
 import org.firstinspires.ftc.teamcode.OpModeStorage
 import org.firstinspires.ftc.teamcode.Subsystem.Breakbeams
 import org.firstinspires.ftc.teamcode.Subsystem.Flowers
+import org.firstinspires.ftc.teamcode.Subsystem.Limelight
 import org.firstinspires.ftc.teamcode.Subsystem.Rollers
 import org.firstinspires.ftc.teamcode.Subsystem.Shooter
 import org.firstinspires.ftc.teamcode.Subsystem.Turret.Encoders
@@ -49,6 +50,7 @@ class RedAutoV2 : OpMode() {
     override fun init() {
         OpModeStorage.autonomousEndTurretPosition = null
         Scheduler.reset()
+        Limelight.SwitchPipeline("a")
         shooting = false
         intaking = false
         mechanismsEnabled = false
