@@ -58,20 +58,10 @@ object Limelight {
         var pitch: Double
         if (!result.isValid || result == null) return
         if (CurrAlliance.cur == RedAlliance) {
-            if (!CurrAlliance.useGoal1) {
-                APPROVED_LIST = mutableListOf(30, 31, 32, 33)
-            }
-            else {
-                APPROVED_LIST = mutableListOf(34, 35, 36, 37)
-            }
+                APPROVED_LIST = mutableListOf(30, 31, 32, 33, 34, 35, 36, 37)
         }
         else {
-            if (!CurrAlliance.useGoal1) {
-                APPROVED_LIST = mutableListOf(42, 43, 44, 45)
-            }
-            else {
-                APPROVED_LIST = mutableListOf(38, 39, 40, 41)
-            }
+                APPROVED_LIST = mutableListOf(38, 39, 40, 41, 42, 43, 44, 45)
         }
 
         val detection = result.fiducialResults

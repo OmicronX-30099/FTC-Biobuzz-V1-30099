@@ -105,7 +105,7 @@ class TeleOpBlueMode: LinearOpMode() {
         Flowers.init(hardwareMap)
         Shooter.start()
         OpModeStorage.autonomousEndTurretPosition = null
-        poseCalibration.seedButtons(gamepad1)
+        poseCalibration.seedButtons(gamepad2)
         crossWasPressed = gamepad1.cross
         squareWasPressed = gamepad1.square
         offsetsResetWasPressed = gamepad1.triangle || gamepad2.triangle

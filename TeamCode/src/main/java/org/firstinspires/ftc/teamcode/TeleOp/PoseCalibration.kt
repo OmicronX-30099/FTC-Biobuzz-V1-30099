@@ -9,38 +9,33 @@ internal class PoseCalibration(
     private val gardenPose: Pose,
     private val nearFlowerPose: Pose
 ) {
-    private var circleWasPressed = false
-    private var psWasPressed = false
-    private var leftStickWasPressed = false
-    private var rightStickWasPressed = false
+    private var leftBumperWasPressed = false
+    private var rightBumperWasPressed = false
+    private var crossWasPressed = false
 
     fun seedButtons(gamepad: Gamepad) {
-        circleWasPressed = gamepad.circle
-        psWasPressed = gamepad.ps
-        leftStickWasPressed = gamepad.left_stick_button
-        rightStickWasPressed = gamepad.right_stick_button
+        leftBumperWasPressed = gamepad.left_bumper
+        rightBumperWasPressed = gamepad.right_bumper
+        crossWasPressed = gamepad.cross
     }
 
     /** Returns true for the garden reset, which also clears the shooting trims. */
     fun update(gamepad: Gamepad, follower: Follower): Boolean {
-        val circle = gamepad.circle
-        val ps = gamepad.ps
-        val leftStick = gamepad.left_stick_button
-        val rightStick = gamepad.right_stick_button
+        val circle = gamepad.left_bumper
+        val ps = gamepad.right_bumper
+        val cross = gamepad.cross
 
-        val resetGarden = circle && !circleWasPressed
-        val resetNearFlower = ps && !psWasPressed
-        val resetX = leftStick && !leftStickWasPressed
-        val resetY = rightStick && !rightStickWasPressed
-        circleWasPressed = circle
-        psWasPressed = ps
-        leftStickWasPressed = leftStick
-        rightStickWasPressed = rightStick
+        val resetGarden = circle && !leftBumperWasPressed
+        val resetNearFlower = ps && !rightBumperWasPressed
+        val resetPose = cross && !crossWasPressed
+        leftBumperWasPressed = circle
+        rightBumperWasPressed = ps
+        crossWasPressed = cross
 
         when {
             resetGarden -> follower.setPose(gardenPose)
             resetNearFlower -> follower.setPose(nearFlowerPose)
-            resetX || resetY -> follower.setPose(snapToWalls(follower.pose(), resetX, resetY))
+            resetPose -> follower.setPose(snapToWalls(follower.pose()))
         }
         return resetGarden
     }
@@ -55,10 +50,10 @@ internal class PoseCalibration(
         private const val SIDE_IN = 207.0 / MM_PER_INCH
         private const val REAR_IN = 190.0 / MM_PER_INCH
 
-        fun snapToWalls(pose: Pose, resetX: Boolean, resetY: Boolean): Pose {
+        fun snapToWalls(pose: Pose): Pose {
             val headingQuadrant = Math.floorMod((pose.heading() / QUARTER_TURN).roundToInt(), 4)
-            val x = if (resetX) snapCoordinate(pose.x(), headingQuadrant, 0) else pose.x()
-            val y = if (resetY) snapCoordinate(pose.y(), headingQuadrant, 1) else pose.y()
+            val x = snapCoordinate(pose.x(), headingQuadrant, 0)
+            val y = snapCoordinate(pose.y(), headingQuadrant, 1)
             return Pose(x, y, headingQuadrant * QUARTER_TURN)
         }
 
