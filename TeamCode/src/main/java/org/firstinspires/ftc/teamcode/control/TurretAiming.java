@@ -2,6 +2,17 @@ package org.firstinspires.ftc.teamcode.control;
 
 /** Aims from a supplied measured/predicted robot position and heading. */
 public final class TurretAiming {
+    /** Differentiate the field bearing with velocity and lead time held constant for this loop. */
+    public static double trackingRate(double dx, double dy, double vx, double vy,
+                                      double chassisRadiansPerSecond, boolean clockwisePositive) {
+        double rangeSquared = dx * dx + dy * dy;
+        if (rangeSquared < 1.0) return 0;
+        double bearingRate = (dy * vx - dx * vy) / rangeSquared;
+        double degrees = Math.toDegrees(bearingRate - chassisRadiansPerSecond);
+        if (!Double.isFinite(degrees) || Math.abs(degrees) < 1.0) return 0;
+        return clockwisePositive ? -degrees : degrees;
+    }
+
     private TurretAiming() { }
 
     public static double targetDegrees(double robotX, double robotY, double headingRadians,

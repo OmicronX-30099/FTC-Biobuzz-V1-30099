@@ -11,11 +11,11 @@ import org.firstinspires.ftc.teamcode.Util.ServoPositions
 import org.firstinspires.ftc.teamcode.Util.CurrAlliance
 import org.firstinspires.ftc.teamcode.control.FlightTimeInterpolator
 import org.firstinspires.ftc.teamcode.control.ShootingPosePrediction
+import org.firstinspires.ftc.teamcode.control.ShotLead
 
 object Shooter {
     enum class Mode { NORMAL, BACKUP, AUTO}
 
-    private const val TURRET_TRANSLATION_LEAD_COMPENSATION_SECONDS = 0.1
     private const val MIN_GATE_DISTANCE_INCHES = 33.0
     private const val BLOCKED_SHOT_RUMBLE_MS = 100
 
@@ -116,56 +116,75 @@ object Shooter {
     }
 
     /** Refines time of flight against predicted range, then selects the shot at impact. */
+    @JvmOverloads
     fun updateWithMotion(
         pose: Pose,
         fieldVelocityXInchesPerSecond: Double,
         fieldVelocityYInchesPerSecond: Double,
         angularVelocityRadiansPerSecond: Double,
         velocityOffsetTPS: Double = 0.0,
-        aimOffsetDegrees: Double = 0.0
+        aimOffsetDegrees: Double = 0.0,
+        predictedStop: Pose? = null,
+        lead: ShotLead = ShotLead.FULL
     ) {
         updateFlywheelVelocity()
         val goal = CurrAlliance.CurrGoal
         val currentDistance = updateGateDistance(pose, goal)
-        var flightTime = FlightTimeInterpolator.atDistance(currentDistance)
-        if (sotmEnabled && flightTime.isFinite() && flightTime >= 0.0 &&
+        if (mode == Mode.BACKUP) {
+            predictedShotPose = pose
+            shotFlightTimeSeconds = Double.NaN
+            shooterPow = if (regulateAutoStop) Flywheel.regulateAutoStop(rawShooterVelocity)
+                else Flywheel.updateBackup(pose, shooterVelocity, velocityOffsetTPS)
+            Turret.updateToDegrees(0.0, recalibrateFromAbsolute = true)
+            return
+        }
+        val stop = if (sotmEnabled && predictedStop != null) {
+            ShootingPosePrediction.predict(predictedStop, 0.0, 0.0)
+        } else null
+        val range = if (stop != null) {
+            Math.hypot(goal.x() - stop.x(), goal.y() - stop.y())
+        } else currentDistance
+        var flightTime = FlightTimeInterpolator.atDistance(range)
+        val leadVx = fieldVelocityXInchesPerSecond
+        val leadVy = fieldVelocityYInchesPerSecond
+        val speedSquared = leadVx * leadVx + leadVy * leadVy
+        val translating = leadVx != 0.0 || leadVy != 0.0
+        if (sotmEnabled && stop == null && translating && flightTime.isFinite() && flightTime >= 0.0 &&
             fieldVelocityXInchesPerSecond.isFinite() && fieldVelocityYInchesPerSecond.isFinite()) {
             // Fixed-point refinement accounts for the changed range during projectile flight.
             repeat(4) {
+                val horizon = lead.seconds(flightTime, speedSquared)
                 val futureX = ShootingPosePrediction.clampFieldCoordinate(
-                    pose.x() + fieldVelocityXInchesPerSecond * flightTime)
+                    pose.x() + leadVx * horizon)
                 val futureY = ShootingPosePrediction.clampFieldCoordinate(
-                    pose.y() + fieldVelocityYInchesPerSecond * flightTime)
+                    pose.y() + leadVy * horizon)
                 val futureDistance = Math.hypot(goal.x() - futureX, goal.y() - futureY)
                 val refinedTime = FlightTimeInterpolator.atDistance(futureDistance)
                 if (refinedTime.isFinite() && refinedTime >= 0.0) flightTime = refinedTime
             }
         }
         shotFlightTimeSeconds = flightTime
-        val predictedShotPose = if (sotmEnabled) {
+        val predictedShotPose = if (stop != null) {
+            if (stop.heading() == pose.heading()) stop else Pose(stop.x(), stop.y(), pose.heading())
+        } else if (sotmEnabled) {
             ShootingPosePrediction.predict(pose,
-                fieldVelocityXInchesPerSecond, fieldVelocityYInchesPerSecond,
-                angularVelocityRadiansPerSecond, flightTime)
-        } else pose
-        // Give turret translation an extra 100 ms of lead without changing the
-        // calibrated projectile flight time or flywheel distance estimate.
-        val turretAimingPose = if (sotmEnabled) {
-            ShootingPosePrediction.predict(pose,
-                fieldVelocityXInchesPerSecond, fieldVelocityYInchesPerSecond,
-                angularVelocityRadiansPerSecond,
-                flightTime + TURRET_TRANSLATION_LEAD_COMPENSATION_SECONDS)
+                leadVx, leadVy,
+                0.0, // Chassis rotation is handled by turret velocity feedforward.
+                lead.seconds(flightTime, speedSquared))
         } else pose
         this.predictedShotPose = predictedShotPose
         shooterPow = when {
             regulateAutoStop -> Flywheel.regulateAutoStop(rawShooterVelocity)
-            mode == Mode.BACKUP -> Flywheel.updateBackup(predictedShotPose, shooterVelocity, velocityOffsetTPS)
             mode == Mode.AUTO -> Flywheel.updateAuto(predictedShotPose, shooterVelocity, autoFlywheel, autoHood)
             else -> Flywheel.update(predictedShotPose, shooterVelocity, velocityOffsetTPS)
         }
-        when {
-            mode == Mode.BACKUP -> Turret.updateToDegrees(0.0, recalibrateFromAbsolute = true)
-            forceTurretZero -> Turret.updateToDegrees(0.0)
-            else -> Turret.update(turretAimingPose, aimOffsetDegrees)
+        if (forceTurretZero) {
+            Turret.updateToDegrees(0.0)
+        } else {
+            Turret.update(predictedShotPose, aimOffsetDegrees,
+                if (stop != null) 0.0 else fieldVelocityXInchesPerSecond,
+                if (stop != null) 0.0 else fieldVelocityYInchesPerSecond,
+                angularVelocityRadiansPerSecond)
         }
     }
 

@@ -6,6 +6,11 @@ import com.pedropathing.math.Pose;
 public final class ShootingPosePrediction {
     public static final double MIN_FIELD_COORDINATE_IN = 7.0;
     public static final double MAX_FIELD_COORDINATE_IN = 141.5 - MIN_FIELD_COORDINATE_IN;
+
+    public static double clampFieldCoordinate(double coordinate) {
+        return Math.max(MIN_FIELD_COORDINATE_IN, Math.min(MAX_FIELD_COORDINATE_IN, coordinate));
+    }
+
     /** Legacy default retained for callers that do not yet supply projectile flight time. */
     public static final double LEAD_SECONDS = 0.7;
     public static final double ANGULAR_LEAD_SECONDS = 0.05;
@@ -19,10 +24,7 @@ public final class ShootingPosePrediction {
     /** Angular velocity is counterclockwise-positive radians/second, matching Pedro heading. */
     public static Pose predict(Pose current, double fieldVelocityX, double fieldVelocityY,
                                double angularVelocityRadPerSec) {
-        if (current == null || !Double.isFinite(fieldVelocityX) || !Double.isFinite(fieldVelocityY)
-                || !Double.isFinite(angularVelocityRadPerSec)) return clampCurrent(current);
-        return predictedPose(current, fieldVelocityX * LEAD_SECONDS, fieldVelocityY * LEAD_SECONDS,
-                angularVelocityRadPerSec * ANGULAR_LEAD_SECONDS);
+        return predict(current, fieldVelocityX, fieldVelocityY, angularVelocityRadPerSec, LEAD_SECONDS);
     }
 
     /** Leads translation by projectile flight time and heading by the short turret response horizon. */
@@ -30,7 +32,7 @@ public final class ShootingPosePrediction {
                                double angularVelocityRadPerSec, double flightTimeSeconds) {
         if (current == null || !Double.isFinite(fieldVelocityX) || !Double.isFinite(fieldVelocityY)
                 || !Double.isFinite(angularVelocityRadPerSec) || !Double.isFinite(flightTimeSeconds)
-                || flightTimeSeconds < 0) return clampCurrent(current);
+                || flightTimeSeconds < 0) return current;
         return predictedPose(current, fieldVelocityX * flightTimeSeconds, fieldVelocityY * flightTimeSeconds,
                 angularVelocityRadPerSec * ANGULAR_LEAD_SECONDS);
     }
@@ -39,16 +41,8 @@ public final class ShootingPosePrediction {
         double x = clampFieldCoordinate(current.x() + deltaX);
         double y = clampFieldCoordinate(current.y() + deltaY);
         double heading = current.heading() + deltaHeading;
-        // Reuse the measured pose when motion is zero or the boundary clamp removes it.
+        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(heading)) return current;
         if (x == current.x() && y == current.y() && heading == current.heading()) return current;
         return new Pose(x, y, heading);
-    }
-
-    public static double clampFieldCoordinate(double coordinate) {
-        return Math.max(MIN_FIELD_COORDINATE_IN, Math.min(MAX_FIELD_COORDINATE_IN, coordinate));
-    }
-
-    private static Pose clampCurrent(Pose current) {
-        return current == null ? null : predictedPose(current, 0, 0, 0);
     }
 }

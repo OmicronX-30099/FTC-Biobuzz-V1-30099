@@ -17,6 +17,7 @@ object Encoders {
     private var initialEstimate = 0.0
     private var restoredFromAuto = false
     private var lastAbsoluteReadNanos = 0L
+    private var pendingCorrection = Double.NaN
 
     var trueDegrees = 0.0
         private set
@@ -60,6 +61,7 @@ object Encoders {
     }
 
     fun seedAtCurrentPosition() {
+        pendingCorrection = Double.NaN
         readAbsolute()
         val ticks = relEncoder.currentPosition
         if (!restoredFromAuto) tracker.seed(absoluteMotorDegrees, ticks, initialEstimate)
@@ -75,6 +77,10 @@ object Encoders {
 
     @JvmOverloads
     fun update(recalibrateFromAbsolute: Boolean = false) {
+        if (!recalibrateFromAbsolute) {
+            pendingCorrection = Double.NaN
+            calibrationAccepted = false
+        }
         val ticks = relEncoder.currentPosition
         val now = System.nanoTime()
         if (now - lastAbsoluteReadNanos >= 100_000_000L) {
@@ -88,8 +94,13 @@ object Encoders {
                     kotlin.math.abs(calibrationErrorDegrees) > kotlin.math.abs(largestCalibrationErrorDegrees)) {
                     largestCalibrationErrorDegrees = calibrationErrorDegrees
                 }
-                calibrationAccepted = tracker.correctFromAbsolute(absoluteMotorDegrees, ticks,
-                    TurretConfig.BACKUP_MAX_CORRECTION_DEG)
+                // Reject small analog noise and isolated spikes before shifting the relative zero.
+                val plausible = absoluteMotorDegrees in 0.0..360.0 &&
+                    kotlin.math.abs(calibrationErrorDegrees) in 0.75..TurretConfig.BACKUP_MAX_CORRECTION_DEG
+                calibrationAccepted = plausible &&
+                    kotlin.math.abs(calibrationErrorDegrees - pendingCorrection) <= 0.5 &&
+                    tracker.correctFromAbsolute(absoluteMotorDegrees, ticks, TurretConfig.BACKUP_MAX_CORRECTION_DEG)
+                pendingCorrection = if (plausible && !calibrationAccepted) calibrationErrorDegrees else Double.NaN
             }
         }
         trueDegrees = tracker.positionDegrees(ticks)
@@ -104,6 +115,7 @@ object Encoders {
             direction * 360.0 / TurretConfig.MOTOR_REVS_PER_TURRET_REV
         if (corrected < TurretConfig.MIN_ANGLE_DEG || corrected > TurretConfig.MAX_ANGLE_DEG) return
         tracker.shiftRevolutions(direction)
+        pendingCorrection = Double.NaN
         trueDegrees = tracker.positionDegrees(ticks)
     }
 

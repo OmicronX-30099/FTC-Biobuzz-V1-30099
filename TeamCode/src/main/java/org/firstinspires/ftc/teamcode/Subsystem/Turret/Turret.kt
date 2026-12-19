@@ -15,16 +15,20 @@ object Turret {
         private set
     private var battery: VoltageSensor? = null
     private var active = false
+    private var backupSettled = false
     private var batteryVoltage = 12.0
     private var lastBatteryReadNanos = 0L
     var targetDegrees = 0.0
         private set
     var motorPower = 0.0
         private set
+    var targetRateDegPerSec = 0.0
+        private set
 
     @JvmOverloads
     fun init(hardwareMap: HardwareMap, autonomousPosition: Encoders.Position? = null) {
         active = false
+        backupSettled = false
         turret = hardwareMap.get(DcMotorEx::class.java, TurretConfig.MOTOR_NAME)
         turret.power = 0.0
         turret.direction = if (TurretConfig.MOTOR_REVERSED) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
@@ -35,6 +39,7 @@ object Turret {
         battery = hardwareMap.voltageSensor.firstOrNull()
         batteryVoltage = 12.0
         lastBatteryReadNanos = 0L
+        targetRateDegPerSec = 0.0
         targetDegrees = limitedTargetDegrees(Encoders.trueDegrees)
         motorPower = 0.0
     }
@@ -47,7 +52,8 @@ object Turret {
     }
 
     @JvmOverloads
-    fun update(pose: Pose, aimOffsetDegrees: Double = 0.0) {
+    fun update(pose: Pose, aimOffsetDegrees: Double = 0.0,
+               fieldVx: Double = 0.0, fieldVy: Double = 0.0, omega: Double = 0.0) {
         if (!active) return
         Encoders.update()
         updateBatteryVoltage()
@@ -60,7 +66,11 @@ object Turret {
             pose.x(), pose.y(), pose.heading(), goal.x(), goal.y(), current, minAngle, maxAngle,
             TurretConfig.CLOCKWISE_POSITIVE, safeAimOffsetDegrees
         )
-        updateMotor(target, current)
+        val rate = if (target > minAngle && target < maxAngle) {
+            TurretAiming.trackingRate(goal.x() - pose.x(), goal.y() - pose.y(),
+                fieldVx, fieldVy, omega, TurretConfig.CLOCKWISE_POSITIVE)
+        } else 0.0
+        updateMotor(target, current, rate)
     }
 
     @JvmOverloads
@@ -68,7 +78,7 @@ object Turret {
         if (!active) return
         Encoders.update(recalibrateFromAbsolute)
         updateBatteryVoltage()
-        updateMotor(targetDegrees, Encoders.trueDegrees)
+        updateMotor(targetDegrees, Encoders.trueDegrees, backup = recalibrateFromAbsolute)
     }
 
     /** Resume control using the tracked revolution; parking must not re-seed near zero. */
@@ -86,14 +96,25 @@ object Turret {
         }
     }
 
-    private fun updateMotor(target: Double, current: Double) {
+    private fun updateMotor(target: Double, current: Double, rate: Double = 0.0, backup: Boolean = false) {
         targetDegrees = limitedTargetDegrees(target)
-        var power = TurretPositionController.calculate(
-            targetDegrees, current, Encoders.velocityDegreesPerSecond,
-            TurretConfig.kP, TurretConfig.kD, TurretConfig.kS,
-            TurretConfig.FRICTION_RAMP_DEG, TurretConfig.DEADBAND_DEG,
-            TurretConfig.MAX_POWER, batteryVoltage
-        )
+        targetRateDegPerSec = rate
+        // Damp fast crossings. Once settled, ignore velocity noise until position drifts.
+        val backupBand = if (backupSettled) 0.85 else 0.42
+        val inBand = backup && kotlin.math.abs(targetDegrees - current) <= backupBand
+        val velocity = Encoders.velocityDegreesPerSecond
+        backupSettled = inBand && (backupSettled || kotlin.math.abs(velocity) <= 10.0)
+        var power = when {
+            backupSettled -> 0.0
+            inBand -> TurretPositionController.dampingPower(
+                velocity, TurretConfig.kD, TurretConfig.MAX_POWER, batteryVoltage)
+            else -> TurretPositionController.calculate(
+                targetDegrees, current, velocity,
+                TurretConfig.kP, TurretConfig.kD, TurretConfig.kS,
+                TurretConfig.FRICTION_RAMP_DEG, TurretConfig.DEADBAND_DEG,
+                TurretConfig.MAX_POWER, batteryVoltage, rate, TurretConfig.kV, TurretConfig.MOVING_FRICTION
+            )
+        }
         if ((current <= TurretConfig.MIN_ANGLE_DEG && power < 0) ||
             (current >= TurretConfig.MAX_ANGLE_DEG && power > 0)) power = 0.0
         // Avoid repeated SDK commands at saturation/deadband without dropping small corrections.
@@ -107,6 +128,7 @@ object Turret {
 
     fun stop() {
         active = false
+        targetRateDegPerSec = 0.0
         motorPower = 0.0
         if (::turret.isInitialized) turret.power = 0.0
     }

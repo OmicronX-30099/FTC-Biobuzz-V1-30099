@@ -503,30 +503,59 @@ public class SubsystemRegressionTest {
     public void backupCorrectsFiveDegreeAbsoluteErrorAndKeepsDrivingAfterModeToggles()
             throws InterruptedException {
         TestHardware hardware = new TestHardware();
+        double voltsPerDegree = TurretConfig.ABSOLUTE_FULL_SCALE_VOLTS / 360.0;
+        hardware.absoluteVoltage = TurretConfig.ABSOLUTE_ZERO_DEG * voltsPerDegree;
         Shooter.INSTANCE.init(hardware);
         Shooter.INSTANCE.start();
+        Pose pose = new Pose(54.4, 7.3, Math.PI);
         try {
-            // Relative ticks still report zero; reversed motor-side absolute reports +5 turret degrees.
-            hardware.absoluteVoltage = 3.3 * (360.0 - 5.0 * 4.5) / 360.0;
-            for (int attempt = 0; attempt < 2; attempt++) {
-                Shooter.INSTANCE.toggleMode(Shooter.Mode.NORMAL);
-                Shooter.INSTANCE.update(new Pose(54.4, 7.3, Math.PI));
-                Shooter.INSTANCE.toggleMode(Shooter.Mode.BACKUP);
-                Thread.sleep(110); // Allow the production 100 ms absolute sampling interval.
-                Shooter.INSTANCE.update(new Pose(54.4, 7.3, Math.PI));
-                assertTrue(Encoders.INSTANCE.getCalibrationAccepted());
-                assertEquals(5, Encoders.INSTANCE.getAbsoluteDegreesAtCalibration(), 1e-9);
-                assertEquals(5, Encoders.INSTANCE.getTrueDegrees(), 1e-9);
-                assertEquals(0, Turret.INSTANCE.getTargetDegrees(), 0);
-                assertEquals(-0.225, Turret.INSTANCE.getMotorPower(), 1e-9);
+            Shooter.INSTANCE.toggleMode(Shooter.Mode.BACKUP);
+            // Two small errors and an isolated spike must leave a stationary turret parked.
+            for (double error : new double[]{0.4, 0.4, 5, 0, 5}) {
+                hardware.absoluteVoltage = ((TurretConfig.ABSOLUTE_ZERO_DEG + 360
+                        - error * TurretConfig.MOTOR_REVS_PER_TURRET_REV) % 360) * voltsPerDegree;
+                Thread.sleep(110);
+                Shooter.INSTANCE.updateWithMotion(pose, 40, -20, 2, 0, 0, null,
+                        org.firstinspires.ftc.teamcode.control.ShotLead.LAMBERT);
+                assertFalse(Encoders.INSTANCE.getCalibrationAccepted());
+                assertEquals(0, Turret.INSTANCE.getMotorPower(), 0);
+                assertEquals(0, Turret.INSTANCE.getTargetRateDegPerSec(), 0);
+                assertSame(pose, Shooter.INSTANCE.getPredictedShotPose());
             }
-            // Once both sensors reach forward, it should stop rather than keep applying an offset.
+            Shooter.INSTANCE.toggleMode(Shooter.Mode.NORMAL);
+            Shooter.INSTANCE.update(pose);
+            Shooter.INSTANCE.toggleMode(Shooter.Mode.BACKUP);
+            for (int i = 0; i < 2; i++) {
+                Thread.sleep(110);
+                Shooter.INSTANCE.update(pose);
+                assertEquals(i == 1, Encoders.INSTANCE.getCalibrationAccepted());
+            }
+            assertEquals(5, Encoders.INSTANCE.getTrueDegrees(), 1e-9);
+            assertEquals(0, Turret.INSTANCE.getTargetDegrees(), 0);
+            assertEquals(-0.20, Turret.INSTANCE.getMotorPower(), 1e-9);
             hardware.devices.get("frDrive").values.put("CurrentPosition", -24);
-            hardware.absoluteVoltage = 0;
+            hardware.devices.get("frDrive").values.put("Velocity", -240.0);
+            Shooter.INSTANCE.update(pose);
+            assertTrue(Turret.INSTANCE.getMotorPower() > 0);
+            hardware.devices.get("frDrive").values.put("Velocity", 240.0);
+            Shooter.INSTANCE.update(pose);
+            assertTrue(Turret.INSTANCE.getMotorPower() < 0);
+            hardware.devices.get("frDrive").values.put("Velocity", 0.0);
+            hardware.absoluteVoltage = TurretConfig.ABSOLUTE_ZERO_DEG * voltsPerDegree;
             Thread.sleep(110);
-            Shooter.INSTANCE.update(new Pose(54.4, 7.3, Math.PI));
-            assertEquals(0, Encoders.INSTANCE.getTrueDegrees(), 1e-9);
+            Shooter.INSTANCE.update(pose);
+            assertEquals(0, Encoders.INSTANCE.getTrueDegrees(), TurretConfig.DEADBAND_DEG);
             assertEquals(0, Turret.INSTANCE.getMotorPower(), 0);
+            // Three ticks of drift stay quiet after settling. Five restart correction.
+            hardware.devices.get("frDrive").values.put("CurrentPosition", -21);
+            Shooter.INSTANCE.update(pose);
+            assertEquals(0, Turret.INSTANCE.getMotorPower(), 0);
+            hardware.devices.get("frDrive").values.put("CurrentPosition", -19);
+            Shooter.INSTANCE.update(pose);
+            assertTrue(Turret.INSTANCE.getMotorPower() < 0);
+            hardware.devices.get("frDrive").values.put("CurrentPosition", -21);
+            Shooter.INSTANCE.update(pose);
+            assertTrue(Turret.INSTANCE.getMotorPower() < 0);
         } finally {
             Shooter.INSTANCE.stop();
         }

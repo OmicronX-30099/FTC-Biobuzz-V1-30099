@@ -7,6 +7,7 @@ import com.acmerobotics.dashboard.FtcDashboard
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry
 import org.firstinspires.ftc.teamcode.Subsystem.Breakbeams
 import com.pedropathing.follower.Follower
+import com.pedropathing.follower.ManualDrive
 import com.pedropathing.math.Pose
 import org.firstinspires.ftc.teamcode.Subsystem.Flowers
 import org.firstinspires.ftc.teamcode.Subsystem.Rollers
@@ -19,11 +20,15 @@ import org.firstinspires.ftc.teamcode.Util.BlueAlliance
 import org.firstinspires.ftc.teamcode.Util.CurrAlliance
 import org.firstinspires.ftc.teamcode.pedro.Constants
 import org.firstinspires.ftc.teamcode.control.ShootingOffsets
+import org.firstinspires.ftc.teamcode.control.BrakeLead
+import org.firstinspires.ftc.teamcode.control.ShotLead
 
 @TeleOp(name = "TeleOpBlue", group = "Blue")
 class TeleOpBlueMode: LinearOpMode() {
     private lateinit var follower: Follower
     private val shootingOffsets = ShootingOffsets()
+    private val brakeLead = BrakeLead()
+    private var peakBackupPower = 0.0
     private val poseCalibration = PoseCalibration(
         gardenPose = Pose(131.2, 134.2, 0.0),
         nearFlowerPose = Pose(83.3, 6.5, Math.toRadians(90.0))
@@ -47,6 +52,8 @@ class TeleOpBlueMode: LinearOpMode() {
     private var rollersInitialized = false
 
     private companion object {
+        // Stick forward points away from the driver's wall, independent of the starting pose.
+        const val DRIVER_FORWARD = Math.PI
         const val TELEMETRY_INTERVAL_MS = 200
         const val TELEMETRY_INTERVAL_NANOS = TELEMETRY_INTERVAL_MS * 1_000_000L
     }
@@ -70,7 +77,7 @@ class TeleOpBlueMode: LinearOpMode() {
     private fun initializeRobot() {
         telemetry.msTransmissionInterval = TELEMETRY_INTERVAL_MS
         telemetry = MultipleTelemetry(telemetry, FtcDashboard.getInstance().telemetry)
-        follower = Constants.create(hardwareMap)
+        follower = Constants.createTeleOp(hardwareMap)
         resetPoseToStart()
         CurrAlliance.cur = BlueAlliance
         CurrAlliance.SwitchGoal(1)
@@ -133,6 +140,7 @@ class TeleOpBlueMode: LinearOpMode() {
         }
 
         if (poseCalibration.update(gamepad1, follower)) {
+            brakeLead.reset()
             shootingOffsets.reset(dpadLeftPressed(), dpadRightPressed(),
                 dpadUpPressed(), dpadDownPressed())
         }
@@ -162,8 +170,12 @@ class TeleOpBlueMode: LinearOpMode() {
         revolutionLeftWasPressed = revolutionLeft
         revolutionRightWasPressed = revolutionRight
 
-        follower.manual(-gamepad1.left_stick_y.toDouble(),
-            -gamepad1.left_stick_x.toDouble(), -gamepad1.right_stick_x.toDouble())
+        val stickX = gamepad1.left_stick_x
+        val stickY = gamepad1.left_stick_y
+        follower.manual(ManualDrive.fieldCentric(
+            -stickY.toDouble(), -stickX.toDouble(), -gamepad1.right_stick_x.toDouble(),
+            follower.pose().heading() - DRIVER_FORWARD
+        ))
         val driveStart = System.nanoTime()
         follower.update()
         val driveEnd = System.nanoTime()
@@ -177,9 +189,17 @@ class TeleOpBlueMode: LinearOpMode() {
         Flowers.updateToggle(gamepad1.right_bumper)
 
         val shooterStart = System.nanoTime()
+        val lead = if (Shooter.sotmEnabled && Shooter.mode == Shooter.Mode.NORMAL) {
+            brakeLead.update(driveEnd, stickX, stickY, fieldVelocity.vx, fieldVelocity.vy)
+        } else {
+            brakeLead.reset()
+            ShotLead.FULL
+        }
         Shooter.updateWithMotion(pose, fieldVelocity.vx, fieldVelocity.vy, fieldVelocity.omega,
-            shootingOffsets.velocityTPS, shootingOffsets.aimOffsetDegrees)
+            shootingOffsets.velocityTPS, shootingOffsets.aimOffsetDegrees, lead = lead)
         Shooter.updateGateFromGamepad(gamepad1)
+        peakBackupPower = if (Shooter.mode == Shooter.Mode.BACKUP)
+            maxOf(peakBackupPower, kotlin.math.abs(Turret.motorPower)) else 0.0
         Rollers.update(gamepad1, Shooter.gateOpen)
         val controlEnd = System.nanoTime()
         lastControlMs = (controlEnd - loopStartNanos) / 1_000_000.0
@@ -193,8 +213,13 @@ class TeleOpBlueMode: LinearOpMode() {
             telemetry.addData("Robot heading (deg)", "%.1f", Math.toDegrees(pose.heading()))
             telemetry.addData("Target goal", "%d (%.1f, %.1f)",
                 if (CurrAlliance.useGoal1) 1 else 2, Flywheel.goalTargetX, Flywheel.goalTargetY)
-            telemetry.addData("Shooting mode (gamepad 1 Cross/A)", Shooter.mode)
-            telemetry.addData("SOTM (gamepad 1 Square/X)", if (Shooter.sotmEnabled) "ON" else "OFF")
+            telemetry.addData("Shooting mode (gamepad 1 Cross)", Shooter.mode)
+            telemetry.addData("SOTM (gamepad 1 Square)", "%s", when {
+                !Shooter.sotmEnabled -> "OFF"
+                Shooter.mode != Shooter.Mode.NORMAL -> "Inactive"
+                lead == ShotLead.FULL -> "Push | full SOTM"
+                else -> "Lambert"
+            })
             telemetry.addData("Target flywheel velocity (ticks/s)", "%.1f", Flywheel.flyWheelVelo)
             telemetry.addData("Current flywheel velocity (ticks/s)", "%.1f", Shooter.shooterVelocity)
             telemetry.addData("Flywheel raw velocity (ticks/s)", "%.1f", Shooter.rawShooterVelocity)
@@ -211,12 +236,16 @@ class TeleOpBlueMode: LinearOpMode() {
                 telemetry.addData("Hood calibration endpoint held", Flywheel.shotClamped)
             }
             telemetry.addData("Turret angle / target (deg)", "%.2f / %.2f", Encoders.trueDegrees, Turret.targetDegrees)
+            telemetry.addData("Turret speed / target (deg/s)", "%.1f / %.1f",
+                Encoders.velocityDegreesPerSecond, Turret.targetRateDegPerSec)
             if (Shooter.mode == Shooter.Mode.BACKUP) {
                 telemetry.addData("Encoder relative / absolute at check (deg)", "%.2f / %.2f",
                     Encoders.relativeDegreesAtCalibration, Encoders.absoluteDegreesAtCalibration)
                 telemetry.addData("Encoder drift / largest (deg), correction accepted", "%.2f / %.2f / %s",
                     Encoders.calibrationErrorDegrees, Encoders.largestCalibrationErrorDegrees,
                     Encoders.calibrationAccepted)
+                telemetry.addData("Backup peak power since display", "%.3f", peakBackupPower)
+                peakBackupPower = 0.0
             }
             telemetry.addData("Aim offset (deg)", "%.1f", shootingOffsets.aimOffsetDegrees)
             telemetry.addData("Shooter trim (ticks/s)", "%.0f", shootingOffsets.velocityTPS)

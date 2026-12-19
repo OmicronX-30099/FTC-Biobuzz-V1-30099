@@ -16,7 +16,10 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 public class Constants {
-    public static MecanumConfig drivetrainConfig = new MecanumConfig(
+    public static MecanumConfig drivetrainConfig = mecanumConfig(true);
+
+    private static MecanumConfig mecanumConfig(boolean brake) {
+        return new MecanumConfig(
             c -> {
                 c.frontLeftName.set("flDrive");
                 c.backLeftName.set("blDrive");
@@ -28,9 +31,10 @@ public class Constants {
                 c.frontRightDirection.set(DcMotorSimple.Direction.FORWARD);
                 c.backRightDirection.set(DcMotorSimple.Direction.FORWARD);
 
-                c.manualBrakeMode.set(true);
+                c.manualBrakeMode.set(brake);
             }
-    );
+        );
+    }
     public static PinpointConfig localizerConfig = new PinpointConfig(
             c -> {
                 c.name.set("pinpoint");
@@ -70,10 +74,18 @@ public class Constants {
     );
 
     public static Follower create(HardwareMap h) {
+        return create(h, drivetrainConfig);
+    }
+
+    public static Follower createTeleOp(HardwareMap h) {
+        return create(h, mecanumConfig(true));
+    }
+
+    private static Follower create(HardwareMap h, MecanumConfig config) {
         PinpointLocalizer localizer = new PinpointLocalizer(h, localizerConfig);
-        Mecanum drivetrain = new Mecanum(h, drivetrainConfig);
-        // Pedro initializes in FLOAT; enable BRAKE during INIT as well as manual driving.
-        drivetrain.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        Mecanum drivetrain = new Mecanum(h, config);
+        drivetrain.setZeroPowerBehavior(config.manualBrakeMode.get()
+                ? DcMotor.ZeroPowerBehavior.BRAKE : DcMotor.ZeroPowerBehavior.FLOAT);
         return new Follower(
                 localizer,
                 drivetrain,
