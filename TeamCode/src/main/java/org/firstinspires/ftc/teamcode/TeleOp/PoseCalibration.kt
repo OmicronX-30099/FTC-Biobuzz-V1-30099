@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.TeleOp
 import com.pedropathing.follower.Follower
 import com.pedropathing.math.Pose
 import com.qualcomm.robotcore.hardware.Gamepad
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal class PoseCalibration(
@@ -68,6 +69,28 @@ internal class PoseCalibration(
                 else -> SIDE_IN
             }
             return if (positiveWall) FIELD_SPAN_IN - offset else offset
+        }
+        private fun snapCheckpoint(pose: Pose, gardenPose: Pose, flowerPose: Pose): Pose {
+            // compare current pose to garden/flower pose, closest distance to one is chosen
+            // except if the distance is more than 10 inches
+            // you could use this to combine both the garden pose localization and the flower localization buttons
+            val gardenDistance = hypot(
+                pose.x() - gardenPose.x(),
+                pose.y() - gardenPose.y()
+            )
+            val flowerDistance = hypot(
+                pose.x() - flowerPose.x(),
+                    pose.y() - flowerPose.y()
+            )
+            val closeDistance = maxOf(gardenDistance, flowerDistance)
+            if (closeDistance > 10) {
+                return pose
+            }
+            return if (closeDistance == flowerDistance) {
+                flowerPose
+            } else {
+                gardenPose
+            }
         }
     }
 }
